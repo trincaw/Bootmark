@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bootmark Options</title>
+    <link rel="stylesheet" href="../../ui/shared.css" />
+    <link rel="stylesheet" href="../../ui/options/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Bootmark Settings</h1>
+      <p class="muted">
+        State-based 3-way bookmark sync backed by your private GitHub repository.
+      </p>
+    </header>
+
+    <div id="feedback-banner" class="banner hidden"></div>
+
+    <div id="opt-confirm-box" class="banner warn hidden" style="margin-top: 12px">
+      <strong id="opt-confirm-title">Confirmation required</strong>
+      <div id="opt-confirm-detail" class="muted"></div>
+      <div class="button-row">
+        <button id="opt-confirm-btn" class="primary" type="button">Confirm &amp; Sync</button>
+        <button id="opt-cancel-btn" type="button">Cancel</button>
+      </div>
+    </div>
+
+    <form id="settings-form">
+      <section class="card">
+        <h2>GitHub Repository</h2>
+        <div class="grid-2">
+          <div class="field">
+            <label for="repo-input">Repository (owner/repo)</label>
+            <input id="repo-input" type="text" placeholder="username/my-bookmarks" />
+          </div>
+          <div class="field">
+            <label for="branch-input">Branch (optional, defaults to repo default)</label>
+            <input id="branch-input" type="text" placeholder="main" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="token-input">Fine-grained Personal Access Token (PAT)</label>
+          <input id="token-input" type="password" placeholder="github_pat_..." autocomplete="off" />
+          <p class="muted">
+            Scope strictly to this single private repository with <strong>Contents: Read and write</strong>.
+            Stored exclusively in local browser storage (<code>storage.local</code>), never synced.
+          </p>
+        </div>
+        <div class="button-row">
+          <button id="test-conn-btn" type="button">Test Connection</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Sync &amp; Device</h2>
+        <div class="grid-2">
+          <div class="field">
+            <label for="device-name-input">Device Name</label>
+            <input id="device-name-input" type="text" />
+          </div>
+          <div class="field">
+            <label for="device-id-input">Device ID (tiebreaker)</label>
+            <input id="device-id-input" type="text" readonly />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="interval-input">Poll Interval (1–5 minutes)</label>
+            <input id="interval-input" type="number" min="1" max="5" step="1" />
+          </div>
+          <div class="field">
+            <label for="mass-delete-input">Mass-Delete Guard Threshold (%)</label>
+            <input id="mass-delete-input" type="number" min="5" max="100" step="1" />
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Safety &amp; Normalization</h2>
+        <label class="checkbox-row">
+          <input id="allow-public-input" type="checkbox" />
+          <span>Allow syncing with a <strong>public</strong> repository (not recommended — bookmarks will be public!)</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="strip-utm-input" type="checkbox" />
+          <span>Strip <code>utm_*</code> tracking query parameters from synced URLs</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="strip-slash-input" type="checkbox" />
+          <span>Strip trailing slashes from synced HTTP/HTTPS URLs</span>
+        </label>
+        <div class="button-row">
+          <button type="submit" class="primary">Save Settings</button>
+          <button id="opt-sync-btn" type="button">Save &amp; Sync Now</button>
+          <button id="opt-undo-btn" type="button" disabled>Undo Last Sync</button>
+        </div>
+      </section>
+    </form>
+
+    <section class="card">
+      <h2>Status &amp; Skipped Items</h2>
+      <p class="muted">
+        Status: <strong id="opt-status-label">—</strong> ·
+        Last sync: <strong id="opt-last-sync">Never</strong> ·
+        Last summary: <strong id="opt-last-summary">—</strong>
+      </p>
+      <p id="opt-skipped-empty" class="muted">No skipped items.</p>
+      <ul id="opt-skipped-list" class="limits-list hidden"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Known Limits</h2>
+      <ul class="limits-list muted">
+        <li>Firefox Android does not expose the WebExtension <code>bookmarks</code> API.</li>
+        <li>Firefox tags, keywords, and bookmark notes/descriptions are not exposed by standard bookmark APIs.</li>
+        <li>Ordering under concurrent edits in the same folder is deterministic best-effort.</li>
+        <li>Works alongside Chrome Sync / Firefox Sync (disable browser bookmark sync if you want GitHub as sole sync source).</li>
+      </ul>
+    </section>
+
+    <script type="module" src="../../ui/options/main.ts"></script>
+  </body>
+</html>

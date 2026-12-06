@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bootmark</title>
+    <link rel="stylesheet" href="../../ui/shared.css" />
+    <link rel="stylesheet" href="../../ui/popup/style.css" />
+  </head>
+  <body>
+    <header class="header">
+      <h1>Bootmark</h1>
+      <span id="status-badge" class="badge">Loading…</span>
+    </header>
+
+    <section class="card">
+      <div class="meta-row">
+        <span class="muted">Repository</span>
+        <strong id="repo-label">—</strong>
+      </div>
+      <div class="meta-row">
+        <span class="muted">Last sync</span>
+        <span id="last-sync-label">Never</span>
+      </div>
+      <div class="meta-row">
+        <span class="muted">Last summary</span>
+        <span id="summary-label">—</span>
+      </div>
+    </section>
+
+    <div id="error-banner" class="banner error hidden"></div>
+
+    <div id="confirm-box" class="banner warn hidden">
+      <strong id="confirm-title">Confirmation required</strong>
+      <div id="confirm-detail" class="muted"></div>
+      <div class="confirm-actions">
+        <button id="confirm-sync-btn" class="primary" type="button">Confirm &amp; Sync</button>
+        <button id="cancel-sync-btn" type="button">Cancel</button>
+      </div>
+    </div>
+
+    <details id="skipped-box" class="card hidden">
+      <summary id="skipped-summary" class="muted">0 skipped items</summary>
+      <ul id="skipped-list" class="skipped-list"></ul>
+    </details>
+
+    <div class="actions">
+      <button id="sync-now-btn" class="primary" type="button">Sync now</button>
+      <button id="undo-btn" type="button" disabled>Undo last sync</button>
+    </div>
+
+    <footer class="footer">
+      <span class="muted">GitHub-backed bookmark sync</span>
+      <button id="options-btn" type="button">Settings</button>
+    </footer>
+
+    <script type="module" src="../../ui/popup/main.ts"></script>
+  </body>
+</html>

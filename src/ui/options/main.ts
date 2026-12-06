@@ -1,0 +1,176 @@
+import type { StatusPayload } from '../../background/messages.js';
+import type { BootmarkSettings } from '../../storage/state.js';
+import {
+  formatRelativeTime,
+  formatSyncStatusLabel,
+  sendBackgroundMessage,
+} from '../client.js';
+
+function el<T extends HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`Missing element #${id}`);
+  return node as T;
+}
+
+function populateForm(payload: StatusPayload): void {
+  const { settings, state } = payload;
+
+  el<HTMLInputElement>('repo-input').value = settings.repo;
+  el<HTMLInputElement>('branch-input').value = settings.branch;
+  el<HTMLInputElement>('token-input').value = settings.token;
+  el<HTMLInputElement>('device-name-input').value = settings.deviceName;
+  el<HTMLInputElement>('device-id-input').value = settings.deviceId;
+  el<HTMLInputElement>('interval-input').value = String(settings.syncIntervalMinutes);
+  el<HTMLInputElement>('mass-delete-input').value = String(
+    Math.round(settings.massDeleteThreshold * 100)
+  );
+  el<HTMLInputElement>('allow-public-input').checked = settings.allowPublicRepo;
+  el<HTMLInputElement>('strip-utm-input').checked = Boolean(
+    settings.urlNormalizeOptions.stripUtmParams
+  );
+  el<HTMLInputElement>('strip-slash-input').checked = Boolean(
+    settings.urlNormalizeOptions.stripTrailingSlash
+  );
+
+  el<HTMLSpanElement>('opt-status-label').textContent = formatSyncStatusLabel(
+    state.lastStatus,
+    state.dirty
+  );
+  el<HTMLSpanElement>('opt-last-sync').textContent = formatRelativeTime(state.lastSyncAt);
+  el<HTMLSpanElement>('opt-last-summary').textContent = state.lastSummary ?? '—';
+
+  const confirmBox = el<HTMLDivElement>('opt-confirm-box');
+  if (state.pendingConfirmation) {
+    el<HTMLElement>('opt-confirm-title').textContent =
+      state.pendingConfirmation.reason === 'first_sync'
+        ? 'First-sync dry-run preview'
+        : 'Mass-delete safety guard triggered';
+    el<HTMLElement>('opt-confirm-detail').textContent =
+      state.pendingConfirmation.summary;
+    confirmBox.classList.remove('hidden');
+  } else {
+    confirmBox.classList.add('hidden');
+  }
+
+  el<HTMLButtonElement>('opt-undo-btn').disabled = !state.backupSnapshot;
+
+  const skippedList = el<HTMLUListElement>('opt-skipped-list');
+  const skippedEmpty = el<HTMLParagraphElement>('opt-skipped-empty');
+  if (state.skippedNodes.length > 0) {
+    skippedEmpty.classList.add('hidden');
+    skippedList.classList.remove('hidden');
+    skippedList.replaceChildren(
+      ...state.skippedNodes.map((n) => {
+        const li = document.createElement('li');
+        li.textContent = `${n.title || n.type} (${n.url ?? n.type}) — ${n.reason}`;
+        return li;
+      })
+    );
+  } else {
+    skippedEmpty.classList.remove('hidden');
+    skippedList.classList.add('hidden');
+  }
+}
+
+function collectSettings(): Partial<BootmarkSettings> {
+  const interval = Number.parseInt(el<HTMLInputElement>('interval-input').value, 10);
+  const thresholdPct = Number.parseFloat(el<HTMLInputElement>('mass-delete-input').value);
+  return {
+    repo: el<HTMLInputElement>('repo-input').value.trim(),
+    branch: el<HTMLInputElement>('branch-input').value.trim(),
+    token: el<HTMLInputElement>('token-input').value.trim(),
+    deviceName: el<HTMLInputElement>('device-name-input').value.trim(),
+    syncIntervalMinutes: Number.isFinite(interval) ? interval : 3,
+    massDeleteThreshold: Number.isFinite(thresholdPct) ? thresholdPct / 100 : 0.2,
+    allowPublicRepo: el<HTMLInputElement>('allow-public-input').checked,
+    urlNormalizeOptions: {
+      stripUtmParams: el<HTMLInputElement>('strip-utm-input').checked,
+      stripTrailingSlash: el<HTMLInputElement>('strip-slash-input').checked,
+    },
+  };
+}
+
+function showFeedback(text: string, isError = false): void {
+  const box = el<HTMLDivElement>('feedback-banner');
+  box.textContent = text;
+  box.className = isError ? 'banner error' : 'banner';
+  box.classList.remove('hidden');
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  const initial = await sendBackgroundMessage({ type: 'GET_STATUS' });
+  if (initial.ok && 'status' in initial) {
+    populateForm(initial.status);
+  }
+
+  el<HTMLFormElement>('settings-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const res = await sendBackgroundMessage({
+      type: 'SAVE_SETTINGS',
+      settings: collectSettings(),
+    });
+    if (res.ok && 'status' in res) {
+      populateForm(res.status);
+      showFeedback('Settings saved to local storage.');
+    } else if (!res.ok) {
+      showFeedback(res.error, true);
+    }
+  });
+
+  el<HTMLButtonElement>('test-conn-btn').addEventListener('click', async () => {
+    showFeedback('Testing GitHub connection…');
+    const res = await sendBackgroundMessage({
+      type: 'TEST_CONNECTION',
+      settings: collectSettings(),
+    });
+    if (res.ok && 'connection' in res) {
+      const c = res.connection;
+      if (c.ok) {
+        showFeedback(
+          `Connected to ${c.fullName} (${c.isPrivate ? 'private' : 'PUBLIC'}, default branch: ${c.defaultBranch}).`
+        );
+      } else {
+        showFeedback(c.error ?? 'Connection check failed.', true);
+      }
+    } else if (!res.ok) {
+      showFeedback(res.error, true);
+    }
+  });
+
+  el<HTMLButtonElement>('opt-sync-btn').addEventListener('click', async () => {
+    await sendBackgroundMessage({ type: 'SAVE_SETTINGS', settings: collectSettings() });
+    const res = await sendBackgroundMessage({ type: 'SYNC_NOW' });
+    if (res.ok && 'status' in res) {
+      populateForm(res.status);
+      if (res.status.state.lastError) {
+        showFeedback(res.status.state.lastError, true);
+      } else {
+        showFeedback(`Sync state: ${res.status.state.lastStatus} (${res.status.state.lastSummary ?? 'up to date'})`);
+      }
+    }
+  });
+
+  el<HTMLButtonElement>('opt-confirm-btn').addEventListener('click', async () => {
+    const res = await sendBackgroundMessage({ type: 'CONFIRM_SYNC' });
+    if (res.ok && 'status' in res) {
+      populateForm(res.status);
+      showFeedback('Confirmed sync completed.');
+    }
+  });
+
+  el<HTMLButtonElement>('opt-cancel-btn').addEventListener('click', async () => {
+    const res = await sendBackgroundMessage({ type: 'CANCEL_CONFIRMATION' });
+    if (res.ok && 'status' in res) {
+      populateForm(res.status);
+      showFeedback('Pending sync cancelled.');
+    }
+  });
+
+  el<HTMLButtonElement>('opt-undo-btn').addEventListener('click', async () => {
+    const res = await sendBackgroundMessage({ type: 'UNDO_LAST_SYNC' });
+    if (res.ok && 'status' in res) {
+      populateForm(res.status);
+      showFeedback('Restored local bookmarks from pre-sync backup.');
+    }
+  });
+});

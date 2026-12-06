@@ -1,0 +1,163 @@
+import type { BootmarkSettings, StateStore } from '../storage/state.js';
+import type { BackgroundRequest, BackgroundResponse } from './messages.js';
+import type { SyncEngine } from './syncEngine.js';
+
+export const PERIODIC_ALARM_NAME = 'bootmark-periodic-sync';
+export const DEBOUNCE_ALARM_NAME = 'bootmark-debounced-sync';
+
+export interface AlarmsApiLike {
+  create(name: string, alarmInfo: { delayInMinutes?: number; periodInMinutes?: number; when?: number }): Promise<void> | void;
+  clear(name: string): Promise<boolean> | boolean;
+  onAlarm: {
+    addListener(cb: (alarm: { name: string }) => void): void;
+  };
+}
+
+export interface BookmarkEventsLike {
+  onCreated: { addListener(cb: () => void): void };
+  onRemoved: { addListener(cb: () => void): void };
+  onChanged: { addListener(cb: () => void): void };
+  onMoved: { addListener(cb: () => void): void };
+  onChildrenReordered?: { addListener(cb: () => void): void };
+}
+
+export interface SchedulerDeps {
+  engine: SyncEngine;
+  store: StateStore;
+  alarms: AlarmsApiLike;
+  bookmarkEvents: BookmarkEventsLike;
+  debounceMs?: number;
+}
+
+/**
+ * Registers MV3 alarm scheduling, debounced bookmark event listeners,
+ * and UI message handlers.
+ */
+export class SyncScheduler {
+  private readonly engine: SyncEngine;
+  private readonly store: StateStore;
+  private readonly alarms: AlarmsApiLike;
+  private readonly bookmarkEvents: BookmarkEventsLike;
+  private readonly debounceMs: number;
+  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(deps: SchedulerDeps) {
+    this.engine = deps.engine;
+    this.store = deps.store;
+    this.alarms = deps.alarms;
+    this.bookmarkEvents = deps.bookmarkEvents;
+    this.debounceMs = deps.debounceMs ?? 5000;
+  }
+
+  async configurePeriodicAlarm(settings?: BootmarkSettings): Promise<void> {
+    const active = settings ?? (await this.store.getSettings());
+    await this.alarms.clear(PERIODIC_ALARM_NAME);
+    const periodInMinutes = Math.max(1, Math.min(5, active.syncIntervalMinutes));
+    await this.alarms.create(PERIODIC_ALARM_NAME, { periodInMinutes });
+  }
+
+  scheduleDebouncedSync(): void {
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
+    }
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = null;
+      void this.engine.sync();
+    }, this.debounceMs);
+
+    // Also set a short MV3 alarm backup in case the worker sleeps before setTimeout fires
+    void this.alarms.create(DEBOUNCE_ALARM_NAME, {
+      when: Date.now() + Math.max(this.debounceMs, 1000),
+    });
+  }
+
+  private handleBookmarkMutation = (): void => {
+    if (this.engine.isApplying()) {
+      return;
+    }
+    void this.engine.markDirty().then(() => {
+      this.scheduleDebouncedSync();
+    });
+  };
+
+  registerListeners(): void {
+    this.bookmarkEvents.onCreated.addListener(this.handleBookmarkMutation);
+    this.bookmarkEvents.onRemoved.addListener(this.handleBookmarkMutation);
+    this.bookmarkEvents.onChanged.addListener(this.handleBookmarkMutation);
+    this.bookmarkEvents.onMoved.addListener(this.handleBookmarkMutation);
+    this.bookmarkEvents.onChildrenReordered?.addListener(this.handleBookmarkMutation);
+
+    this.alarms.onAlarm.addListener((alarm) => {
+      if (alarm.name === PERIODIC_ALARM_NAME || alarm.name === DEBOUNCE_ALARM_NAME) {
+        void this.engine.sync();
+      }
+    });
+  }
+
+  async handleMessage(msg: BackgroundRequest): Promise<BackgroundResponse> {
+    try {
+      switch (msg.type) {
+        case 'GET_STATUS': {
+          const [settings, state] = await Promise.all([
+            this.store.getSettings(),
+            this.store.getState(),
+          ]);
+          return { ok: true, status: { settings, state } };
+        }
+        case 'SYNC_NOW': {
+          await this.engine.sync({ force: true });
+          const [settings, state] = await Promise.all([
+            this.store.getSettings(),
+            this.store.getState(),
+          ]);
+          return { ok: true, status: { settings, state } };
+        }
+        case 'CONFIRM_SYNC': {
+          await this.engine.sync({
+            force: true,
+            confirmFirstSync: true,
+            confirmMassDelete: true,
+          });
+          const [settings, state] = await Promise.all([
+            this.store.getSettings(),
+            this.store.getState(),
+          ]);
+          return { ok: true, status: { settings, state } };
+        }
+        case 'CANCEL_CONFIRMATION': {
+          const state = await this.engine.cancelConfirmation();
+          const settings = await this.store.getSettings();
+          return { ok: true, status: { settings, state } };
+        }
+        case 'UNDO_LAST_SYNC': {
+          await this.engine.undoLastSync();
+          const [settings, state] = await Promise.all([
+            this.store.getSettings(),
+            this.store.getState(),
+          ]);
+          return { ok: true, status: { settings, state } };
+        }
+        case 'TEST_CONNECTION': {
+          const connection = await this.engine.testConnection(msg.settings);
+          return { ok: true, connection };
+        }
+        case 'SAVE_SETTINGS': {
+          const settings = await this.store.saveSettings(msg.settings);
+          await this.configurePeriodicAlarm(settings);
+          const state = await this.store.getState();
+          return { ok: true, status: { settings, state } };
+        }
+      }
+    } catch (err) {
+      const [settings, state] = await Promise.all([
+        this.store.getSettings(),
+        this.store.getState(),
+      ]);
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        status: { settings, state },
+      };
+    }
+  }
+}

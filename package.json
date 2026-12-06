@@ -1,0 +1,22 @@
+{
+  "name": "bootmark",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cross-browser bookmark synchronization using a user-provided GitHub repository",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "build": "wxt build",
+    "build:firefox": "wxt build -b firefox"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^3.0.0",
+    "fast-check": "^3.23.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.0",
+    "wxt": "^0.19.29"
+  }
+}
