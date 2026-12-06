@@ -22,6 +22,7 @@ export interface ApplyOpsResult {
   idMap: IdMap;
   appliedOpsCount: number;
   skipped: SkippedNodeInfo[];
+  loadedBookmarkUrls: string[];
 }
 
 export interface ApplyOpsOptions {
@@ -167,6 +168,7 @@ export async function applyTreeOps(
 
   const skipped: SkippedNodeInfo[] = [];
   const skippedIds = new Set<string>();
+  const loadedBookmarkUrlSet = new Set<string>();
   let appliedOpsCount = 0;
 
   const orderedNodes = topologicalSortNodes(targetTree);
@@ -234,6 +236,9 @@ export async function applyTreeOps(
           parentId: targetParentBrowserId,
           index: created.index ?? 0,
         });
+        if (node.type === 'bookmark' && node.url) {
+          loadedBookmarkUrlSet.add(node.url);
+        }
         appliedOpsCount++;
       } catch (err) {
         skippedIds.add(node.id);
@@ -259,6 +264,9 @@ export async function applyTreeOps(
             ...(urlChanged ? { url: node.url } : {}),
           });
           existing.node = updated;
+          if (urlChanged && node.url) {
+            loadedBookmarkUrlSet.add(node.url);
+          }
           appliedOpsCount++;
         } catch (err) {
           skippedIds.add(node.id);
@@ -370,5 +378,6 @@ export async function applyTreeOps(
     idMap,
     appliedOpsCount,
     skipped,
+    loadedBookmarkUrls: [...loadedBookmarkUrlSet],
   };
 }
