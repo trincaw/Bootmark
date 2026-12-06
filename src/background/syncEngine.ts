@@ -59,6 +59,7 @@ export interface SyncEngineDeps {
   now?: () => number;
   idGenerator?: () => string;
   maxConflictRetries?: number;
+  onBookmarksLoaded?: (urls: string[]) => void;
 }
 
 export class SyncEngine {
@@ -69,6 +70,7 @@ export class SyncEngine {
   private readonly now: () => number;
   private readonly idGenerator?: () => string;
   private readonly maxConflictRetries: number;
+  private readonly onBookmarksLoaded?: (urls: string[]) => void;
   private applying = false;
 
   constructor(deps: SyncEngineDeps) {
@@ -79,6 +81,7 @@ export class SyncEngine {
     this.now = deps.now ?? (() => Date.now());
     this.idGenerator = deps.idGenerator;
     this.maxConflictRetries = deps.maxConflictRetries ?? 3;
+    this.onBookmarksLoaded = deps.onBookmarksLoaded;
   }
 
   isApplying(): boolean {
@@ -171,6 +174,13 @@ export class SyncEngine {
         pendingConfirmation: null,
         backupSnapshot: null,
       });
+
+      if (applyRes.loadedBookmarkUrls.length > 0) {
+        const settings = await this.store.getSettings();
+        if (settings.loadBookmarkIcons) {
+          this.onBookmarksLoaded?.(applyRes.loadedBookmarkUrls);
+        }
+      }
 
       return {
         outcome: 'synced' as const,
@@ -315,6 +325,7 @@ export class SyncEngine {
       let latestIdMap = localRead.idMap;
       let finalTree: BookmarkTree = localRead.tree;
       let pushSummary = 'no changes';
+      const loadedBookmarkUrls = new Set<string>();
 
       for (let attempt = 0; attempt <= this.maxConflictRetries; attempt++) {
         const merged = mergeTrees(baseTree, localRead.tree, currentRemote);
@@ -374,6 +385,9 @@ export class SyncEngine {
           });
           latestIdMap = applyRes.idMap;
           latestSkipped = applyRes.skipped;
+          for (const url of applyRes.loadedBookmarkUrls) {
+            loadedBookmarkUrls.add(url);
+          }
         } finally {
           this.applying = false;
         }
@@ -448,6 +462,10 @@ export class SyncEngine {
         skippedNodes: latestSkipped,
         pendingConfirmation: null,
       });
+
+      if (settings.loadBookmarkIcons && loadedBookmarkUrls.size > 0) {
+        this.onBookmarksLoaded?.([...loadedBookmarkUrls]);
+      }
 
       return {
         outcome: 'synced',

@@ -225,10 +225,9 @@ export class FaviconLoader {
     }
 
     let closedExternally = false;
+    const mutePromise = this.tabs.update(tabId, { muted: true }).catch(() => {});
     try {
-      await this.tabs.update(tabId, { muted: true }).catch(() => {});
-
-      // Fast path if the tab already reports a favicon or completed synchronously
+      // Fast path if the tab already reports a favicon
       if (created.favIconUrl) {
         return;
       }
@@ -287,6 +286,7 @@ export class FaviconLoader {
         }
       });
     } finally {
+      await mutePromise;
       if (!closedExternally) {
         await this.tabs.remove(tabId).catch(() => {});
       }

@@ -11,7 +11,8 @@ import { InMemoryStorageArea } from '../helpers/memoryStorage.js';
 function makeDevice(
   kind: 'chrome' | 'firefox',
   repo: InMemoryGitHubRepo,
-  deviceName: string
+  deviceName: string,
+  onBookmarksLoaded?: (urls: string[]) => void
 ) {
   const bookmarks = new InMemoryBookmarksApi(kind);
   let seq = 0;
@@ -22,6 +23,7 @@ function makeDevice(
     createProvider: () => repo,
     idGenerator: () => `${deviceName}-node-${++seq}`,
     now: () => Date.now(),
+    onBookmarksLoaded,
   });
   return { bookmarks, store, engine };
 }
@@ -226,5 +228,44 @@ describe('background/syncEngine + scheduler', () => {
 
     const statusRes = await scheduler.handleMessage({ type: 'GET_STATUS' });
     expect(statusRes.ok).toBe(true);
+  });
+
+  it('notifies onBookmarksLoaded when new bookmarks are synced or restored, and respects loadBookmarkIcons setting', async () => {
+    const repo = new InMemoryGitHubRepo();
+    const loadedBatches: string[][] = [];
+    const dev1 = makeDevice('chrome', repo, 'dev1');
+    const dev2 = makeDevice('chrome', repo, 'dev2', (urls) => loadedBatches.push(urls));
+
+    await dev1.store.saveSettings({ repo: 'alice/bookmarks', token: 'pat' });
+    await dev2.store.saveSettings({ repo: 'alice/bookmarks', token: 'pat' });
+
+    await dev1.bookmarks.create({ parentId: '1', title: 'One', url: 'https://one.example' });
+    await dev1.engine.sync({ confirmFirstSync: true });
+
+    // dev2 pulls One -> onBookmarksLoaded triggered
+    const pull1 = await dev2.engine.sync({ confirmFirstSync: true });
+    expect(pull1.outcome).toBe('synced');
+    expect(loadedBatches).toEqual([['https://one.example']]);
+
+    // Subsequent sync with no new bookmarks does not trigger onBookmarksLoaded
+    await dev2.engine.sync();
+    expect(loadedBatches).toHaveLength(1);
+
+    // Disable loadBookmarkIcons and pull another bookmark -> not triggered
+    await dev2.store.saveSettings({ loadBookmarkIcons: false });
+    await dev1.bookmarks.create({ parentId: '1', title: 'Two', url: 'https://two.example' });
+    await dev1.engine.sync();
+    await dev2.engine.sync();
+    expect(loadedBatches).toHaveLength(1);
+
+    // Re-enable loadBookmarkIcons, delete remotely, pull deletion, then undo -> restores Two and triggers icon load
+    await dev2.store.saveSettings({ loadBookmarkIcons: true });
+    const tree1 = await dev1.bookmarks.getTree();
+    const twoNode = tree1[0]!.children![0]!.children!.find((n) => n.url === 'https://two.example')!;
+    await dev1.bookmarks.remove(twoNode.id);
+    await dev1.engine.sync({ confirmMassDelete: true });
+    await dev2.engine.sync({ confirmMassDelete: true });
+    await dev2.engine.undoLastSync();
+    expect(loadedBatches).toEqual([['https://one.example'], ['https://two.example']]);
   });
 });

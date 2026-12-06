@@ -202,4 +202,64 @@ describe('adapters (idMap, roots, treeMapper, applyOps)', () => {
     await wrapped.create({ parentId: '1', title: 'Test', url: 'https://test.com', type: 'bookmark' });
     expect(calls[0]).toEqual({ parentId: '1', title: 'Test', url: 'https://test.com' });
   });
+
+  it('reports newly created and URL-updated bookmarks in loadedBookmarkUrls without folders, duplicates, or title-only edits', async () => {
+    const chrome = new InMemoryBookmarksApi('chrome');
+    const b1 = await chrome.create({ parentId: '1', title: 'Keep', url: 'https://keep.example' });
+    const b2 = await chrome.create({ parentId: '1', title: 'RenameOnly', url: 'https://rename.example' });
+
+    let seq = 0;
+    const initial = readCanonicalTree(await chrome.getTree(), {
+      idMap: new IdMap(),
+      deviceId: 'c1',
+      now: 100,
+      idGenerator: () => `id-${++seq}`,
+    });
+
+    const target = structuredClone(initial.tree);
+    const idB1 = initial.idMap.getSyncId(b1.id)!;
+    const idB2 = initial.idMap.getSyncId(b2.id)!;
+
+    // Update b1 URL, update b2 title only, add a new folder + two bookmarks with duplicate URL
+    target.nodes[idB1]!.url = 'https://keep.example/updated';
+    target.nodes[idB2]!.title = 'Renamed';
+    target.nodes['new-folder'] = {
+      id: 'new-folder',
+      type: 'folder',
+      parentId: 'toolbar',
+      index: 2,
+      title: 'Folder',
+      dateAdded: 200,
+      updatedAt: 200,
+      updatedBy: 'c2',
+    };
+    target.nodes['new-1'] = {
+      id: 'new-1',
+      type: 'bookmark',
+      parentId: 'new-folder',
+      index: 0,
+      title: 'Added 1',
+      url: 'https://added.example/one',
+      dateAdded: 200,
+      updatedAt: 200,
+      updatedBy: 'c2',
+    };
+    target.nodes['new-2'] = {
+      id: 'new-2',
+      type: 'bookmark',
+      parentId: 'new-folder',
+      index: 1,
+      title: 'Added Duplicate',
+      url: 'https://added.example/one',
+      dateAdded: 200,
+      updatedAt: 200,
+      updatedBy: 'c2',
+    };
+
+    const res = await applyTreeOps(chrome, target, { idMap: initial.idMap });
+    expect(res.loadedBookmarkUrls).toEqual([
+      'https://keep.example/updated',
+      'https://added.example/one',
+    ]);
+  });
 });

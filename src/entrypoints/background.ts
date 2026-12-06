@@ -4,6 +4,7 @@ import { createWebExtensionBookmarksApi, detectBrowserKind } from '../adapters/i
 import { GitHubProvider } from '../providers/index.js';
 import { StateStore } from '../storage/state.js';
 import type { BackgroundRequest } from '../background/messages.js';
+import { FaviconLoader } from '../background/faviconLoader.js';
 import { SyncScheduler } from '../background/scheduler.js';
 import { SyncEngine } from '../background/syncEngine.js';
 
@@ -11,6 +12,10 @@ export default defineBackground(() => {
   const browserKind = detectBrowserKind();
   const bookmarksApi = createWebExtensionBookmarksApi(browser.bookmarks, browserKind);
   const store = new StateStore(browser.storage.local);
+  const faviconLoader = new FaviconLoader({
+    tabs: browser.tabs,
+    windows: browser.windows,
+  });
 
   const engine = new SyncEngine({
     bookmarks: bookmarksApi,
@@ -21,6 +26,9 @@ export default defineBackground(() => {
         token: settings.token,
         branch: settings.branch || undefined,
       }),
+    onBookmarksLoaded: (urls) => {
+      faviconLoader.enqueue(urls);
+    },
   });
 
   const scheduler = new SyncScheduler({

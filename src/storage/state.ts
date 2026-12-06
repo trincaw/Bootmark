@@ -16,6 +16,7 @@ export interface BootmarkSettings {
   syncIntervalMinutes: number;
   allowPublicRepo: boolean;
   massDeleteThreshold: number;
+  loadBookmarkIcons: boolean;
   urlNormalizeOptions: UrlNormalizeOptions;
 }
 
@@ -74,6 +75,7 @@ export function createDefaultSettings(deviceId: string, deviceName = 'Browser'):
     syncIntervalMinutes: 3,
     allowPublicRepo: false,
     massDeleteThreshold: 0.2,
+    loadBookmarkIcons: true,
     urlNormalizeOptions: {
       stripUtmParams: false,
       stripTrailingSlash: false,
@@ -181,6 +183,7 @@ export class StateStore {
         0.05,
         Math.min(1, patch.massDeleteThreshold ?? current.massDeleteThreshold)
       ),
+      loadBookmarkIcons: patch.loadBookmarkIcons ?? current.loadBookmarkIcons,
       urlNormalizeOptions: {
         ...current.urlNormalizeOptions,
         ...patch.urlNormalizeOptions,

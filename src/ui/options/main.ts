@@ -24,6 +24,7 @@ function populateForm(payload: StatusPayload): void {
   el<HTMLInputElement>('mass-delete-input').value = String(
     Math.round(settings.massDeleteThreshold * 100)
   );
+  el<HTMLInputElement>('load-icons-input').checked = settings.loadBookmarkIcons;
   el<HTMLInputElement>('allow-public-input').checked = settings.allowPublicRepo;
   el<HTMLInputElement>('strip-utm-input').checked = Boolean(
     settings.urlNormalizeOptions.stripUtmParams
@@ -82,6 +83,7 @@ function collectSettings(): Partial<BootmarkSettings> {
     deviceName: el<HTMLInputElement>('device-name-input').value.trim(),
     syncIntervalMinutes: Number.isFinite(interval) ? interval : 3,
     massDeleteThreshold: Number.isFinite(thresholdPct) ? thresholdPct / 100 : 0.2,
+    loadBookmarkIcons: el<HTMLInputElement>('load-icons-input').checked,
     allowPublicRepo: el<HTMLInputElement>('allow-public-input').checked,
     urlNormalizeOptions: {
       stripUtmParams: el<HTMLInputElement>('strip-utm-input').checked,
