@@ -28,11 +28,38 @@
       </div>
     </section>
 
+    <div id="setup-banner" class="banner warn hidden">
+      First launch: open <strong>Settings</strong> to connect your private GitHub repo and choose your initial sync approach.
+    </div>
+
     <div id="error-banner" class="banner error hidden"></div>
 
     <div id="confirm-box" class="banner warn hidden">
       <strong id="confirm-title">Confirmation required</strong>
       <div id="confirm-detail" class="muted"></div>
+      <div id="first-sync-choices" class="strategy-list hidden" role="radiogroup" aria-label="First sync approach">
+        <label class="strategy-option">
+          <input type="radio" name="popup-first-sync" value="pull_remote" />
+          <div>
+            <strong>Delete local, pull remote</strong>
+            <span id="choice-pull-hint" class="muted"></span>
+          </div>
+        </label>
+        <label class="strategy-option">
+          <input type="radio" name="popup-first-sync" value="push_local" />
+          <div>
+            <strong>Delete remote, keep local</strong>
+            <span id="choice-push-hint" class="muted"></span>
+          </div>
+        </label>
+        <label class="strategy-option">
+          <input type="radio" name="popup-first-sync" value="merge" />
+          <div>
+            <strong>Merge local and remote</strong>
+            <span id="choice-merge-hint" class="muted"></span>
+          </div>
+        </label>
+      </div>
       <div class="confirm-actions">
         <button id="confirm-sync-btn" class="primary" type="button">Confirm &amp; Sync</button>
         <button id="cancel-sync-btn" type="button">Cancel</button>

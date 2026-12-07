@@ -1,4 +1,25 @@
-import type { SyncStatus } from '../storage/state.js';
+import type { PendingSyncConfirmation, SyncStatus } from '../storage/state.js';
+
+export interface FirstSyncChoiceCopy {
+  overview: string;
+  pullRemoteHint: string;
+  pushLocalHint: string;
+  mergeHint: string;
+}
+
+export function formatFirstSyncChoiceCopy(c: PendingSyncConfirmation): FirstSyncChoiceCopy {
+  const localCount = c.localCount ?? 0;
+  const remoteCount = c.remoteCount ?? 0;
+  return {
+    overview: `Local: ${localCount} item(s) · Remote: ${remoteCount} item(s)`,
+    pullRemoteHint: `Deletes ${localCount} local item(s) and pulls ${remoteCount} remote item(s).`,
+    pushLocalHint:
+      c.remoteExists === false
+        ? `Keeps ${localCount} local item(s) and uploads them to GitHub.`
+        : `Keeps ${localCount} local item(s) and overwrites ${remoteCount} remote item(s).`,
+    mergeHint: `Combines both (+${c.added} added locally, ~${c.conflicts} conflict(s)).`,
+  };
+}
 
 export function formatSyncStatusLabel(status: SyncStatus, dirty: boolean): string {
   switch (status) {

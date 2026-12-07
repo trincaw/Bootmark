@@ -1,6 +1,11 @@
 import type { StatusPayload } from '../../background/messages.js';
-import type { BootmarkSettings } from '../../storage/state.js';
+import type {
+  BootmarkSettings,
+  FirstSyncStrategy,
+  PendingSyncConfirmation,
+} from '../../storage/state.js';
 import {
+  formatFirstSyncChoiceCopy,
   formatRelativeTime,
   formatSyncStatusLabel,
   sendBackgroundMessage,
@@ -10,6 +15,45 @@ function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error(`Missing element #${id}`);
   return node as T;
+}
+
+let activePending: PendingSyncConfirmation | null = null;
+let lastPromptKey: string | null = null;
+let canChooseInitialStrategy = false;
+
+function getSelectedConfirmStrategy(): FirstSyncStrategy | undefined {
+  const checked = document.querySelector<HTMLInputElement>(
+    'input[name="opt-confirm-strategy"]:checked'
+  );
+  return (checked?.value as FirstSyncStrategy | undefined) ?? undefined;
+}
+
+function clearConfirmStrategySelection(): void {
+  document
+    .querySelectorAll<HTMLInputElement>('input[name="opt-confirm-strategy"]')
+    .forEach((input) => {
+      input.checked = false;
+    });
+}
+
+function collectInitialStrategy(): FirstSyncStrategy | null {
+  const checked = document.querySelector<HTMLInputElement>(
+    'input[name="opt-initial-strategy"]:checked'
+  );
+  if (!checked || checked.value === 'ask') {
+    return null;
+  }
+  return checked.value as FirstSyncStrategy;
+}
+
+function applyInitialStrategySelection(strategy: FirstSyncStrategy | null): void {
+  const value = strategy ?? 'ask';
+  const target = document.querySelector<HTMLInputElement>(
+    `input[name="opt-initial-strategy"][value="${value}"]`
+  );
+  if (target) {
+    target.checked = true;
+  }
 }
 
 function populateForm(payload: StatusPayload): void {
@@ -40,16 +84,52 @@ function populateForm(payload: StatusPayload): void {
   el<HTMLSpanElement>('opt-last-sync').textContent = formatRelativeTime(state.lastSyncAt);
   el<HTMLSpanElement>('opt-last-summary').textContent = state.lastSummary ?? '—';
 
+  const firstLaunchSection = el<HTMLElement>('first-launch-section');
+  canChooseInitialStrategy = state.baseTree === null && !state.pendingConfirmation;
+  if (canChooseInitialStrategy) {
+    applyInitialStrategySelection(state.firstSyncStrategy);
+    firstLaunchSection.classList.remove('hidden');
+  } else {
+    firstLaunchSection.classList.add('hidden');
+  }
+
   const confirmBox = el<HTMLDivElement>('opt-confirm-box');
+  const confirmChoices = el<HTMLDivElement>('opt-first-sync-choices');
+  const confirmBtn = el<HTMLButtonElement>('opt-confirm-btn');
+  const cancelBtn = el<HTMLButtonElement>('opt-cancel-btn');
+  activePending = state.pendingConfirmation;
+
   if (state.pendingConfirmation) {
-    el<HTMLElement>('opt-confirm-title').textContent =
-      state.pendingConfirmation.reason === 'first_sync'
-        ? 'First-sync dry-run preview'
-        : 'Mass-delete safety guard triggered';
-    el<HTMLElement>('opt-confirm-detail').textContent =
-      state.pendingConfirmation.summary;
+    const c = state.pendingConfirmation;
+    const promptKey = `${c.reason}:${c.createdAt}`;
+    if (c.reason === 'first_sync') {
+      if (lastPromptKey !== promptKey) {
+        clearConfirmStrategySelection();
+        lastPromptKey = promptKey;
+      }
+      const copy = formatFirstSyncChoiceCopy(c);
+      el<HTMLElement>('opt-confirm-title').textContent = 'Choose first sync approach';
+      el<HTMLElement>('opt-confirm-detail').textContent = copy.overview;
+      el<HTMLSpanElement>('opt-choice-pull-hint').textContent = copy.pullRemoteHint;
+      el<HTMLSpanElement>('opt-choice-push-hint').textContent = copy.pushLocalHint;
+      el<HTMLSpanElement>('opt-choice-merge-hint').textContent = copy.mergeHint;
+      confirmChoices.classList.remove('hidden');
+      confirmBtn.textContent = 'Apply & Sync';
+      confirmBtn.disabled = state.lastStatus === 'syncing' || !getSelectedConfirmStrategy();
+    } else {
+      lastPromptKey = promptKey;
+      confirmChoices.classList.add('hidden');
+      el<HTMLElement>('opt-confirm-title').textContent =
+        'Mass-delete safety guard triggered';
+      el<HTMLElement>('opt-confirm-detail').textContent = c.summary;
+      confirmBtn.textContent = 'Confirm & Sync';
+      confirmBtn.disabled = state.lastStatus === 'syncing';
+    }
+    cancelBtn.disabled = state.lastStatus === 'syncing';
     confirmBox.classList.remove('hidden');
   } else {
+    lastPromptKey = null;
+    confirmChoices.classList.add('hidden');
     confirmBox.classList.add('hidden');
   }
 
@@ -105,11 +185,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     populateForm(initial.status);
   }
 
+  document
+    .querySelectorAll<HTMLInputElement>('input[name="opt-confirm-strategy"]')
+    .forEach((radio) => {
+      radio.addEventListener('change', () => {
+        if (activePending?.reason === 'first_sync') {
+          el<HTMLButtonElement>('opt-confirm-btn').disabled = !getSelectedConfirmStrategy();
+        }
+      });
+    });
+
   el<HTMLFormElement>('settings-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const res = await sendBackgroundMessage({
       type: 'SAVE_SETTINGS',
       settings: collectSettings(),
+      ...(canChooseInitialStrategy ? { firstSyncStrategy: collectInitialStrategy() } : {}),
     });
     if (res.ok && 'status' in res) {
       populateForm(res.status);
@@ -140,23 +231,49 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   el<HTMLButtonElement>('opt-sync-btn').addEventListener('click', async () => {
-    await sendBackgroundMessage({ type: 'SAVE_SETTINGS', settings: collectSettings() });
-    const res = await sendBackgroundMessage({ type: 'SYNC_NOW' });
+    const initialStrategy = canChooseInitialStrategy ? collectInitialStrategy() : undefined;
+    await sendBackgroundMessage({
+      type: 'SAVE_SETTINGS',
+      settings: collectSettings(),
+      ...(canChooseInitialStrategy ? { firstSyncStrategy: initialStrategy ?? null } : {}),
+    });
+    const res = await sendBackgroundMessage({
+      type: 'SYNC_NOW',
+      ...(initialStrategy ? { firstSyncStrategy: initialStrategy } : {}),
+    });
     if (res.ok && 'status' in res) {
       populateForm(res.status);
       if (res.status.state.lastError) {
         showFeedback(res.status.state.lastError, true);
+      } else if (res.status.state.pendingConfirmation?.reason === 'first_sync') {
+        showFeedback('Choose a first-sync approach above to complete your initial sync.');
       } else {
-        showFeedback(`Sync state: ${res.status.state.lastStatus} (${res.status.state.lastSummary ?? 'up to date'})`);
+        showFeedback(
+          `Sync state: ${res.status.state.lastStatus} (${res.status.state.lastSummary ?? 'up to date'})`
+        );
       }
     }
   });
 
   el<HTMLButtonElement>('opt-confirm-btn').addEventListener('click', async () => {
-    const res = await sendBackgroundMessage({ type: 'CONFIRM_SYNC' });
+    const strategy =
+      activePending?.reason === 'first_sync' ? getSelectedConfirmStrategy() : undefined;
+    if (activePending?.reason === 'first_sync' && !strategy) {
+      return;
+    }
+    el<HTMLButtonElement>('opt-confirm-btn').disabled = true;
+    el<HTMLButtonElement>('opt-cancel-btn').disabled = true;
+    const res = await sendBackgroundMessage({
+      type: 'CONFIRM_SYNC',
+      ...(strategy ? { strategy } : {}),
+    });
     if (res.ok && 'status' in res) {
       populateForm(res.status);
-      showFeedback('Confirmed sync completed.');
+      if (res.status.state.lastError) {
+        showFeedback(res.status.state.lastError, true);
+      } else {
+        showFeedback('Confirmed sync completed.');
+      }
     }
   });
 

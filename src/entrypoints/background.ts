@@ -40,8 +40,11 @@ export default defineBackground(() => {
 
   scheduler.registerListeners();
 
-  browser.runtime.onInstalled.addListener(() => {
+  browser.runtime.onInstalled.addListener((details) => {
     void scheduler.configurePeriodicAlarm();
+    if (details.reason === 'install') {
+      void browser.runtime.openOptionsPage?.().catch(() => {});
+    }
   });
 
   browser.runtime.onStartup.addListener(() => {

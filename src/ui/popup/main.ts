@@ -1,6 +1,8 @@
 import { browser } from 'wxt/browser';
 import type { StatusPayload } from '../../background/messages.js';
+import type { FirstSyncStrategy, PendingSyncConfirmation } from '../../storage/state.js';
 import {
+  formatFirstSyncChoiceCopy,
   formatRelativeTime,
   formatSyncStatusLabel,
   sendBackgroundMessage,
@@ -10,6 +12,24 @@ function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error(`Missing element #${id}`);
   return node as T;
+}
+
+let activePending: PendingSyncConfirmation | null = null;
+let lastPromptKey: string | null = null;
+
+function getSelectedStrategy(): FirstSyncStrategy | undefined {
+  const checked = document.querySelector<HTMLInputElement>(
+    'input[name="popup-first-sync"]:checked'
+  );
+  return (checked?.value as FirstSyncStrategy | undefined) ?? undefined;
+}
+
+function clearStrategySelection(): void {
+  document
+    .querySelectorAll<HTMLInputElement>('input[name="popup-first-sync"]')
+    .forEach((input) => {
+      input.checked = false;
+    });
 }
 
 function renderStatus(payload: StatusPayload): void {
@@ -34,6 +54,13 @@ function renderStatus(payload: StatusPayload): void {
   el<HTMLSpanElement>('last-sync-label').textContent = formatRelativeTime(state.lastSyncAt);
   el<HTMLSpanElement>('summary-label').textContent = state.lastSummary ?? '—';
 
+  const setupBanner = el<HTMLDivElement>('setup-banner');
+  if (state.lastStatus === 'unconfigured') {
+    setupBanner.classList.remove('hidden');
+  } else {
+    setupBanner.classList.add('hidden');
+  }
+
   const errorBanner = el<HTMLDivElement>('error-banner');
   if (state.lastError) {
     errorBanner.textContent = state.lastError;
@@ -43,16 +70,42 @@ function renderStatus(payload: StatusPayload): void {
   }
 
   const confirmBox = el<HTMLDivElement>('confirm-box');
+  const choicesBox = el<HTMLDivElement>('first-sync-choices');
+  const confirmBtn = el<HTMLButtonElement>('confirm-sync-btn');
+  const cancelBtn = el<HTMLButtonElement>('cancel-sync-btn');
+  activePending = state.pendingConfirmation;
+
   if (state.pendingConfirmation) {
     const c = state.pendingConfirmation;
-    el<HTMLDivElement>('confirm-title').textContent =
-      c.reason === 'first_sync'
-        ? 'First-sync dry-run preview'
-        : 'Mass-delete safety guard triggered';
-    el<HTMLDivElement>('confirm-detail').textContent =
-      `${c.summary} (local changes preview before applying)`;
+    const promptKey = `${c.reason}:${c.createdAt}`;
+    if (c.reason === 'first_sync') {
+      if (lastPromptKey !== promptKey) {
+        clearStrategySelection();
+        lastPromptKey = promptKey;
+      }
+      const copy = formatFirstSyncChoiceCopy(c);
+      el<HTMLDivElement>('confirm-title').textContent = 'Choose first sync approach';
+      el<HTMLDivElement>('confirm-detail').textContent = copy.overview;
+      el<HTMLSpanElement>('choice-pull-hint').textContent = copy.pullRemoteHint;
+      el<HTMLSpanElement>('choice-push-hint').textContent = copy.pushLocalHint;
+      el<HTMLSpanElement>('choice-merge-hint').textContent = copy.mergeHint;
+      choicesBox.classList.remove('hidden');
+      confirmBtn.textContent = 'Apply & Sync';
+      confirmBtn.disabled = state.lastStatus === 'syncing' || !getSelectedStrategy();
+    } else {
+      lastPromptKey = promptKey;
+      choicesBox.classList.add('hidden');
+      el<HTMLDivElement>('confirm-title').textContent = 'Mass-delete safety guard triggered';
+      el<HTMLDivElement>('confirm-detail').textContent =
+        `${c.summary} (local changes preview before applying)`;
+      confirmBtn.textContent = 'Confirm & Sync';
+      confirmBtn.disabled = state.lastStatus === 'syncing';
+    }
+    cancelBtn.disabled = state.lastStatus === 'syncing';
     confirmBox.classList.remove('hidden');
   } else {
+    lastPromptKey = null;
+    choicesBox.classList.add('hidden');
     confirmBox.classList.add('hidden');
   }
 
@@ -91,6 +144,16 @@ async function refresh(): Promise<void> {
 document.addEventListener('DOMContentLoaded', () => {
   void refresh();
 
+  document
+    .querySelectorAll<HTMLInputElement>('input[name="popup-first-sync"]')
+    .forEach((radio) => {
+      radio.addEventListener('change', () => {
+        if (activePending?.reason === 'first_sync') {
+          el<HTMLButtonElement>('confirm-sync-btn').disabled = !getSelectedStrategy();
+        }
+      });
+    });
+
   el<HTMLButtonElement>('sync-now-btn').addEventListener('click', async () => {
     const btn = el<HTMLButtonElement>('sync-now-btn');
     btn.disabled = true;
@@ -99,7 +162,16 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   el<HTMLButtonElement>('confirm-sync-btn').addEventListener('click', async () => {
-    const res = await sendBackgroundMessage({ type: 'CONFIRM_SYNC' });
+    const strategy = activePending?.reason === 'first_sync' ? getSelectedStrategy() : undefined;
+    if (activePending?.reason === 'first_sync' && !strategy) {
+      return;
+    }
+    el<HTMLButtonElement>('confirm-sync-btn').disabled = true;
+    el<HTMLButtonElement>('cancel-sync-btn').disabled = true;
+    const res = await sendBackgroundMessage({
+      type: 'CONFIRM_SYNC',
+      ...(strategy ? { strategy } : {}),
+    });
     if ('status' in res && res.status) renderStatus(res.status);
   });
 

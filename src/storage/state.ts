@@ -20,6 +20,8 @@ export interface BootmarkSettings {
   urlNormalizeOptions: UrlNormalizeOptions;
 }
 
+export type FirstSyncStrategy = 'pull_remote' | 'push_local' | 'merge';
+
 export interface PendingSyncConfirmation {
   reason: 'first_sync' | 'mass_delete';
   createdAt: number;
@@ -30,6 +32,9 @@ export interface PendingSyncConfirmation {
   deleteRatio: number;
   baseCount: number;
   summary: string;
+  localCount?: number;
+  remoteCount?: number;
+  remoteExists?: boolean;
 }
 
 export interface UndoBackup {
@@ -59,6 +64,7 @@ export interface SyncState {
   lastSummary: string | null;
   skippedNodes: SkippedNodeInfo[];
   pendingConfirmation: PendingSyncConfirmation | null;
+  firstSyncStrategy: FirstSyncStrategy | null;
   backupSnapshot: UndoBackup | null;
 }
 
@@ -97,6 +103,7 @@ export function createDefaultSyncState(): SyncState {
     lastSummary: null,
     skippedNodes: [],
     pendingConfirmation: null,
+    firstSyncStrategy: null,
     backupSnapshot: null,
   };
 }
@@ -205,6 +212,7 @@ export class StateStore {
       ...saved,
       idMap: saved.idMap ?? defaults.idMap,
       skippedNodes: saved.skippedNodes ?? [],
+      firstSyncStrategy: saved.firstSyncStrategy ?? null,
     };
   }
 

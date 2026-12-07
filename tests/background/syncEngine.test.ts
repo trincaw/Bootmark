@@ -268,4 +268,160 @@ describe('background/syncEngine + scheduler', () => {
     await dev2.engine.undoLastSync();
     expect(loadedBatches).toEqual([['https://one.example'], ['https://two.example']]);
   });
+
+  it('supports pull_remote on first launch: deletes local, pulls remote, supports undo, and clears strategy', async () => {
+    const repo = new InMemoryGitHubRepo();
+    const remoteDev = makeDevice('chrome', repo, 'remote-seed');
+    await remoteDev.store.saveSettings({ repo: 'alice/bookmarks', token: 'pat' });
+    await remoteDev.bookmarks.create({ parentId: '1', title: 'Remote A', url: 'https://remote-a.example' });
+    await remoteDev.bookmarks.create({ parentId: '1', title: 'Remote B', url: 'https://remote-b.example' });
+    await remoteDev.engine.sync({ confirmFirstSync: true });
+
+    const localDev = makeDevice('chrome', repo, 'local-dev');
+    await localDev.store.saveSettings({ repo: 'alice/bookmarks', token: 'pat' });
+    for (let i = 0; i < 6; i++) {
+      await localDev.bookmarks.create({
+        parentId: '1',
+        title: `Local ${i}`,
+        url: `https://local-${i}.example`,
+      });
+    }
+
+    // Preview exposes local & remote counts before touching either side
+    const preview = await localDev.engine.sync();
+    expect(preview.outcome).toBe('awaiting_confirmation');
+    expect(preview.state.pendingConfirmation?.reason).toBe('first_sync');
+    expect(preview.state.pendingConfirmation?.localCount).toBe(6);
+    expect(preview.state.pendingConfirmation?.remoteCount).toBe(2);
+    expect(preview.state.pendingConfirmation?.remoteExists).toBe(true);
+
+    // Choose delete local + pull remote (deletes all 6 local items without mass-delete re-prompt)
+    const pulled = await localDev.engine.sync({ firstSyncStrategy: 'pull_remote' });
+    expect(pulled.outcome).toBe('synced');
+    expect(pulled.state.baseTree).not.toBeNull();
+    expect(pulled.state.firstSyncStrategy).toBeNull();
+
+    const afterPull = readCanonicalTree(await localDev.bookmarks.getTree(), {
+      idMap: IdMap.fromJSON(pulled.state.idMap),
+      deviceId: 'local-dev',
+    });
+    const titles = Object.values(afterPull.tree.nodes).map((n) => n.title).sort();
+    expect(titles).toEqual(['Remote A', 'Remote B']);
+
+    // Undo restores all 6 original local bookmarks
+    const undone = await localDev.engine.undoLastSync();
+    expect(undone.outcome).toBe('synced');
+    const afterUndo = readCanonicalTree(await localDev.bookmarks.getTree(), {
+      idMap: IdMap.fromJSON(undone.state.idMap),
+      deviceId: 'local-dev',
+    });
+    expect(Object.keys(afterUndo.tree.nodes)).toHaveLength(6);
+  });
+
+  it('supports push_local on first launch: deletes remote, keeps local, and handles CAS conflict', async () => {
+    const repo = new InMemoryGitHubRepo();
+    const seedDev = makeDevice('chrome', repo, 'seed');
+    await seedDev.store.saveSettings({ repo: 'alice/bookmarks', token: 'pat' });
+    for (let i = 0; i < 6; i++) {
+      await seedDev.bookmarks.create({
+        parentId: '1',
+        title: `Old Remote ${i}`,
+        url: `https://old-${i}.example`,
+      });
+    }
+    await seedDev.engine.sync({ confirmFirstSync: true });
+
+    const localDev = makeDevice('chrome', repo, 'local-dev');
+    await localDev.store.saveSettings({ repo: 'alice/bookmarks', token: 'pat' });
+    await localDev.bookmarks.create({ parentId: '1', title: 'Keep Local', url: 'https://keep.example' });
+
+    // Simulate concurrent remote write during push_local; push_local should still overwrite remote with local only
+    let injected = false;
+    repo.onBeforeWrite = (path) => {
+      if (path === BOOKMARKS_FILE_PATH && !injected) {
+        injected = true;
+        const existing = JSON.parse(repo.getRawContent(BOOKMARKS_FILE_PATH)!);
+        existing.nodes['racy-remote'] = {
+          id: 'racy-remote',
+          type: 'bookmark',
+          parentId: 'toolbar',
+          index: 99,
+          title: 'Racy Remote',
+          url: 'https://racy.example',
+          dateAdded: Date.now(),
+          updatedAt: Date.now(),
+          updatedBy: 'seed',
+        };
+        repo.seedFile(BOOKMARKS_FILE_PATH, JSON.stringify(existing));
+      }
+    };
+
+    const pushed = await localDev.engine.sync({ firstSyncStrategy: 'push_local' });
+    expect(pushed.outcome).toBe('synced');
+    expect(pushed.state.firstSyncStrategy).toBeNull();
+    expect(pushed.state.backupSnapshot).toBeNull();
+
+    const remoteJson = JSON.parse(repo.getRawContent(BOOKMARKS_FILE_PATH)!);
+    const remoteTitles = Object.values(remoteJson.nodes).map((n: any) => n.title);
+    expect(remoteTitles).toEqual(['Keep Local']);
+
+    const localTree = await localDev.bookmarks.getTree();
+    expect(localTree[0]!.children![0]!.children!.map((c) => c.title)).toEqual(['Keep Local']);
+  });
+
+  it('supports merge on first launch and scheduler first-sync strategy messages', async () => {
+    const repo = new InMemoryGitHubRepo();
+    const devA = makeDevice('chrome', repo, 'devA');
+    await devA.store.saveSettings({ repo: 'alice/bookmarks', token: 'pat' });
+    await devA.bookmarks.create({ parentId: '1', title: 'Shared', url: 'https://shared.example' });
+    await devA.bookmarks.create({ parentId: '1', title: 'Only A', url: 'https://a.example' });
+    await devA.engine.sync({ firstSyncStrategy: 'push_local' });
+
+    const devB = makeDevice('chrome', repo, 'devB');
+    const schedulerB = new SyncScheduler({
+      engine: devB.engine,
+      store: devB.store,
+      alarms: {
+        create: vi.fn(),
+        clear: vi.fn(() => true),
+        onAlarm: { addListener: vi.fn() },
+      },
+      bookmarkEvents: {
+        onCreated: { addListener: vi.fn() },
+        onRemoved: { addListener: vi.fn() },
+        onChanged: { addListener: vi.fn() },
+        onMoved: { addListener: vi.fn() },
+      },
+    });
+
+    await devB.bookmarks.create({ parentId: '1', title: 'Shared', url: 'https://shared.example' });
+    await devB.bookmarks.create({ parentId: '1', title: 'Only B', url: 'https://b.example' });
+
+    // Save settings without strategy -> SYNC_NOW pauses for decision
+    await schedulerB.handleMessage({
+      type: 'SAVE_SETTINGS',
+      settings: { repo: 'alice/bookmarks', token: 'pat' },
+      firstSyncStrategy: null,
+    });
+    const syncRes = await schedulerB.handleMessage({ type: 'SYNC_NOW' });
+    expect(syncRes.ok && 'status' in syncRes && syncRes.status.state.lastStatus).toBe('awaiting_confirmation');
+
+    // Cancel clears pendingConfirmation and strategy
+    const cancelRes = await schedulerB.handleMessage({ type: 'CANCEL_CONFIRMATION' });
+    expect(cancelRes.ok && 'status' in cancelRes && cancelRes.status.state.pendingConfirmation).toBeNull();
+
+    // Pre-selecting strategy via SAVE_SETTINGS applies on SYNC_NOW and clears afterward
+    await schedulerB.handleMessage({
+      type: 'SAVE_SETTINGS',
+      settings: {},
+      firstSyncStrategy: 'merge',
+    });
+    const mergedRes = await schedulerB.handleMessage({ type: 'SYNC_NOW' });
+    expect(mergedRes.ok && 'status' in mergedRes).toBe(true);
+    if (mergedRes.ok && 'status' in mergedRes) {
+      expect(mergedRes.status.state.lastStatus).toBe('idle');
+      expect(mergedRes.status.state.firstSyncStrategy).toBeNull();
+      expect(Object.keys(mergedRes.status.state.baseTree!.nodes)).toHaveLength(3);
+    }
+  });
 });

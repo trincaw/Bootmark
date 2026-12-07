@@ -20,6 +20,29 @@
     <div id="opt-confirm-box" class="banner warn hidden" style="margin-top: 12px">
       <strong id="opt-confirm-title">Confirmation required</strong>
       <div id="opt-confirm-detail" class="muted"></div>
+      <div id="opt-first-sync-choices" class="strategy-list hidden" role="radiogroup" aria-label="First sync approach">
+        <label class="strategy-option">
+          <input type="radio" name="opt-confirm-strategy" value="pull_remote" />
+          <div>
+            <strong>Delete local, pull remote bookmarks</strong>
+            <span id="opt-choice-pull-hint" class="muted"></span>
+          </div>
+        </label>
+        <label class="strategy-option">
+          <input type="radio" name="opt-confirm-strategy" value="push_local" />
+          <div>
+            <strong>Delete remote, keep local</strong>
+            <span id="opt-choice-push-hint" class="muted"></span>
+          </div>
+        </label>
+        <label class="strategy-option">
+          <input type="radio" name="opt-confirm-strategy" value="merge" />
+          <div>
+            <strong>Merge local and remote</strong>
+            <span id="opt-choice-merge-hint" class="muted"></span>
+          </div>
+        </label>
+      </div>
       <div class="button-row">
         <button id="opt-confirm-btn" class="primary" type="button">Confirm &amp; Sync</button>
         <button id="opt-cancel-btn" type="button">Cancel</button>
@@ -49,6 +72,43 @@
         </div>
         <div class="button-row">
           <button id="test-conn-btn" type="button">Test Connection</button>
+        </div>
+      </section>
+
+      <section id="first-launch-section" class="card hidden">
+        <h2>First Launch — Initial Sync Approach</h2>
+        <p class="muted">
+          Before your first sync completes, choose how Bootmark should handle existing local and remote bookmarks:
+        </p>
+        <div class="strategy-list" role="radiogroup" aria-label="Initial sync approach">
+          <label class="strategy-option">
+            <input type="radio" name="opt-initial-strategy" value="ask" checked />
+            <div>
+              <strong>Ask me after previewing counts (Recommended)</strong>
+              <span class="muted">Connects first, shows your local vs. remote bookmark counts, and lets you decide before changing anything.</span>
+            </div>
+          </label>
+          <label class="strategy-option">
+            <input type="radio" name="opt-initial-strategy" value="pull_remote" />
+            <div>
+              <strong>Delete local, pull remote bookmarks</strong>
+              <span class="muted">Replaces all local browser bookmarks with the ones stored in your GitHub repository.</span>
+            </div>
+          </label>
+          <label class="strategy-option">
+            <input type="radio" name="opt-initial-strategy" value="push_local" />
+            <div>
+              <strong>Delete remote, keep local</strong>
+              <span class="muted">Keeps your local browser bookmarks and overwrites the remote GitHub repository.</span>
+            </div>
+          </label>
+          <label class="strategy-option">
+            <input type="radio" name="opt-initial-strategy" value="merge" />
+            <div>
+              <strong>Merge local and remote</strong>
+              <span class="muted">Combines local and remote bookmarks into a single synced tree.</span>
+            </div>
+          </label>
         </div>
       </section>
 

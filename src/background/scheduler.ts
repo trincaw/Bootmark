@@ -105,7 +105,10 @@ export class SyncScheduler {
           return { ok: true, status: { settings, state } };
         }
         case 'SYNC_NOW': {
-          await this.engine.sync({ force: true });
+          await this.engine.sync({
+            force: true,
+            firstSyncStrategy: msg.firstSyncStrategy,
+          });
           const [settings, state] = await Promise.all([
             this.store.getSettings(),
             this.store.getState(),
@@ -117,6 +120,7 @@ export class SyncScheduler {
             force: true,
             confirmFirstSync: true,
             confirmMassDelete: true,
+            firstSyncStrategy: msg.strategy,
           });
           const [settings, state] = await Promise.all([
             this.store.getSettings(),
@@ -144,7 +148,12 @@ export class SyncScheduler {
         case 'SAVE_SETTINGS': {
           const settings = await this.store.saveSettings(msg.settings);
           await this.configurePeriodicAlarm(settings);
-          const state = await this.store.getState();
+          let state = await this.store.getState();
+          if ('firstSyncStrategy' in msg && state.baseTree === null) {
+            state = await this.store.updateState({
+              firstSyncStrategy: msg.firstSyncStrategy ?? null,
+            });
+          }
           return { ok: true, status: { settings, state } };
         }
       }

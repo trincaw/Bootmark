@@ -42,6 +42,7 @@ const roundtripped = parseTree(json);
 
 1. **Create a private GitHub repository** (e.g. `my-bookmarks`). Bootmark refuses to sync to public repositories by default.
 2. **Create a Fine-grained Personal Access Token (PAT)** scoped strictly to that single repository with **Contents: Read and write** permission.
+https://github.com/settings/personal-access-tokens?page=1
 - Contents read/write
 - Metadata read only
 3. **Build the extension** (available once extension entrypoints are added in M3/M4):

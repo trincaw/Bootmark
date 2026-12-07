@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { formatRelativeTime, formatSyncStatusLabel } from '../../src/ui/format.js';
+import {
+  formatFirstSyncChoiceCopy,
+  formatRelativeTime,
+  formatSyncStatusLabel,
+} from '../../src/ui/format.js';
 
 describe('ui/client helpers', () => {
   it('formats sync status labels cleanly', () => {
@@ -18,5 +22,44 @@ describe('ui/client helpers', () => {
     expect(formatRelativeTime(now - 45_000, now)).toBe('45s ago');
     expect(formatRelativeTime(now - 12 * 60_000, now)).toBe('12m ago');
     expect(formatRelativeTime(now - 3 * 3600_000, now)).toBe('3h ago');
+  });
+
+  it('formats first-sync approach copy with local and remote counts', () => {
+    const existingRemote = formatFirstSyncChoiceCopy({
+      reason: 'first_sync',
+      createdAt: 1000,
+      added: 4,
+      deleted: 0,
+      updated: 0,
+      conflicts: 1,
+      deleteRatio: 0,
+      baseCount: 10,
+      localCount: 10,
+      remoteCount: 4,
+      remoteExists: true,
+      summary: 'Local: 10 item(s) · Remote: 4 item(s)',
+    });
+    expect(existingRemote.overview).toBe('Local: 10 item(s) · Remote: 4 item(s)');
+    expect(existingRemote.pullRemoteHint).toContain('Deletes 10 local item(s)');
+    expect(existingRemote.pullRemoteHint).toContain('pulls 4 remote item(s)');
+    expect(existingRemote.pushLocalHint).toContain('overwrites 4 remote item(s)');
+    expect(existingRemote.mergeHint).toContain('+4 added locally');
+    expect(existingRemote.mergeHint).toContain('1 conflict(s)');
+
+    const newRepo = formatFirstSyncChoiceCopy({
+      reason: 'first_sync',
+      createdAt: 1000,
+      added: 0,
+      deleted: 0,
+      updated: 0,
+      conflicts: 0,
+      deleteRatio: 0,
+      baseCount: 5,
+      localCount: 5,
+      remoteCount: 0,
+      remoteExists: false,
+      summary: 'Local: 5 item(s) · Remote: 0 item(s)',
+    });
+    expect(newRepo.pushLocalHint).toContain('uploads them to GitHub');
   });
 });

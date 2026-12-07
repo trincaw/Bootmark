@@ -23,6 +23,7 @@ import {
 } from '../providers/index.js';
 import type {
   BootmarkSettings,
+  FirstSyncStrategy,
   PendingSyncConfirmation,
   StateStore,
   SyncState,
@@ -35,6 +36,7 @@ export const META_FILE_PATH = 'meta.json';
 export interface SyncRunOptions {
   confirmFirstSync?: boolean;
   confirmMassDelete?: boolean;
+  firstSyncStrategy?: FirstSyncStrategy;
   force?: boolean;
 }
 
@@ -137,6 +139,7 @@ export class SyncEngine {
     const current = await this.store.getState();
     return this.store.updateState({
       pendingConfirmation: null,
+      firstSyncStrategy: null,
       lastStatus: current.baseTree ? 'idle' : 'idle',
       lastError: null,
     });
@@ -240,7 +243,8 @@ export class SyncEngine {
         );
       }
 
-      const initialEtag = options.force ? undefined : (state.remoteEtag ?? undefined);
+      const initialEtag =
+        options.force || state.baseTree === null ? undefined : (state.remoteEtag ?? undefined);
       const remoteRead = await provider.readFile(BOOKMARKS_FILE_PATH, initialEtag);
 
       let currentRemote: BookmarkTree;
@@ -264,12 +268,24 @@ export class SyncEngine {
       }
 
       const baseTree = state.baseTree ?? createEmptyTree();
+      const isFirstSync = state.baseTree === null;
+      const effectiveFirstSyncStrategy: FirstSyncStrategy | undefined = isFirstSync
+        ? (options.firstSyncStrategy ??
+          state.firstSyncStrategy ??
+          (options.confirmFirstSync ? 'merge' : undefined))
+        : undefined;
+      const matchTree =
+        effectiveFirstSyncStrategy === 'pull_remote' ||
+        effectiveFirstSyncStrategy === 'push_local'
+          ? null
+          : (state.baseTree ?? currentRemote);
+
       let localRead = readCanonicalTree(await this.bookmarks.getTree(), {
         idMap: IdMap.fromJSON(state.idMap),
         deviceId: settings.deviceId,
         now: this.now(),
         baseTree: state.baseTree,
-        matchTree: state.baseTree ?? currentRemote,
+        matchTree,
         urlOptions: settings.urlNormalizeOptions,
         idGenerator: this.idGenerator,
       });
@@ -292,12 +308,11 @@ export class SyncEngine {
         return { outcome: 'up_to_date', state: nextState };
       }
 
-      // First-sync dry-run preview before touching the local tree
-      const isFirstSync = state.baseTree === null;
-      const hasExistingData =
-        Object.keys(currentRemote.nodes).length > 0 ||
-        Object.keys(localRead.tree.nodes).length > 0;
-      if (isFirstSync && hasExistingData && !options.confirmFirstSync) {
+      // First-sync dry-run preview before touching local or remote bookmarks
+      const localCount = Object.keys(localRead.tree.nodes).length;
+      const remoteCount = Object.keys(currentRemote.nodes).length;
+      const hasExistingData = remoteCount > 0 || localCount > 0;
+      if (isFirstSync && hasExistingData && !effectiveFirstSyncStrategy) {
         const previewMerge = mergeTrees(createEmptyTree(), localRead.tree, currentRemote);
         const localDiff = diffTrees(localRead.tree, previewMerge.tree);
         const confirmation: PendingSyncConfirmation = {
@@ -309,7 +324,10 @@ export class SyncEngine {
           conflicts: previewMerge.conflicts.length,
           deleteRatio: localDiff.stats.deleteRatio,
           baseCount: localDiff.stats.baseCount,
-          summary: `+${localDiff.stats.addedCount} / -${localDiff.stats.deletedCount} / ~${previewMerge.conflicts.length} conflicts`,
+          localCount,
+          remoteCount,
+          remoteExists: currentRemoteSha !== null,
+          summary: `Local: ${localCount} item(s) · Remote: ${remoteCount} item(s) (+${localDiff.stats.addedCount} / ~${previewMerge.conflicts.length} conflicts)`,
         };
         const nextState = await this.store.updateState({
           lastStatus: 'awaiting_confirmation',
@@ -319,7 +337,7 @@ export class SyncEngine {
         return { outcome: 'awaiting_confirmation', state: nextState };
       }
 
-      // 3-way merge + bounded CAS push retry loop
+      // Apply chosen first-sync strategy or 3-way merge + bounded CAS push retry loop
       let backupSaved = false;
       let latestSkipped: SkippedNodeInfo[] = [];
       let latestIdMap = localRead.idMap;
@@ -328,14 +346,26 @@ export class SyncEngine {
       const loadedBookmarkUrls = new Set<string>();
 
       for (let attempt = 0; attempt <= this.maxConflictRetries; attempt++) {
-        const merged = mergeTrees(baseTree, localRead.tree, currentRemote);
-        finalTree = merged.tree;
+        let conflictsCount = 0;
+        if (effectiveFirstSyncStrategy === 'push_local') {
+          finalTree = localRead.tree;
+        } else if (effectiveFirstSyncStrategy === 'pull_remote') {
+          finalTree = currentRemote;
+        } else {
+          const merged = mergeTrees(baseTree, localRead.tree, currentRemote);
+          finalTree = merged.tree;
+          conflictsCount = merged.conflicts.length;
+        }
 
         const localDiff = diffTrees(localRead.tree, finalTree);
         const remoteDiff = diffTrees(currentRemote, finalTree);
 
-        // Mass-delete guard
-        if (!options.confirmMassDelete) {
+        // Mass-delete guard (skipped when user explicitly chose replace-local or replace-remote on first sync)
+        const skipMassDeleteGuard =
+          options.confirmMassDelete ||
+          effectiveFirstSyncStrategy === 'pull_remote' ||
+          effectiveFirstSyncStrategy === 'push_local';
+        if (!skipMassDeleteGuard) {
           const localMassDelete = isMassDelete(localDiff, {
             threshold: settings.massDeleteThreshold,
           });
@@ -350,7 +380,7 @@ export class SyncEngine {
               added: localDiff.stats.addedCount,
               deleted: offending.stats.deletedCount,
               updated: localDiff.stats.updatedCount,
-              conflicts: merged.conflicts.length,
+              conflicts: conflictsCount,
               deleteRatio: offending.stats.deleteRatio,
               baseCount: offending.stats.baseCount,
               summary: `Would delete ${offending.stats.deletedCount} of ${offending.stats.baseCount} items (${Math.round(offending.stats.deleteRatio * 100)}%)`,
@@ -364,44 +394,59 @@ export class SyncEngine {
           }
         }
 
-        // Save backup before mutating local browser bookmarks
-        if (!backupSaved) {
-          await this.store.updateState({
-            backupSnapshot: {
-              createdAt: this.now(),
-              localTree: localRead.tree,
-              baseTree: state.baseTree,
-              idMap: localRead.idMap.toJSON(),
-            },
-          });
-          backupSaved = true;
-        }
-
-        // Apply merged tree locally
-        this.applying = true;
-        try {
-          const applyRes = await applyTreeOps(this.bookmarks, finalTree, {
-            idMap: latestIdMap,
-          });
-          latestIdMap = applyRes.idMap;
-          latestSkipped = applyRes.skipped;
-          for (const url of applyRes.loadedBookmarkUrls) {
-            loadedBookmarkUrls.add(url);
+        if (effectiveFirstSyncStrategy !== 'push_local') {
+          // Save backup before mutating local browser bookmarks
+          if (!backupSaved) {
+            await this.store.updateState({
+              backupSnapshot: {
+                createdAt: this.now(),
+                localTree: localRead.tree,
+                baseTree: state.baseTree,
+                idMap: localRead.idMap.toJSON(),
+              },
+            });
+            backupSaved = true;
           }
-        } finally {
-          this.applying = false;
+
+          // Apply target tree locally (fresh idMap on initial pull_remote so all pre-existing local nodes are removed)
+          const applyIdMap =
+            effectiveFirstSyncStrategy === 'pull_remote' && attempt === 0
+              ? new IdMap()
+              : latestIdMap;
+          this.applying = true;
+          try {
+            const applyRes = await applyTreeOps(this.bookmarks, finalTree, {
+              idMap: applyIdMap,
+            });
+            latestIdMap = applyRes.idMap;
+            latestSkipped = applyRes.skipped;
+            for (const url of applyRes.loadedBookmarkUrls) {
+              loadedBookmarkUrls.add(url);
+            }
+          } finally {
+            this.applying = false;
+          }
         }
 
-        // Push to remote if merged differs from remote (or remote didn't exist yet)
+        // Push to remote if target differs from remote (or remote didn't exist yet)
         const needsPush =
-          currentRemoteSha === null || !treesContentEqual(finalTree, currentRemote);
+          effectiveFirstSyncStrategy === 'pull_remote'
+            ? currentRemoteSha === null
+            : currentRemoteSha === null || !treesContentEqual(finalTree, currentRemote);
+
+        const remoteSummary = formatDiffSummary(remoteDiff);
+        pushSummary =
+          effectiveFirstSyncStrategy === 'pull_remote'
+            ? formatDiffSummary(localDiff)
+            : !needsPush
+              ? formatDiffSummary(localDiff)
+              : remoteSummary;
+
         if (!needsPush) {
-          pushSummary = formatDiffSummary(localDiff);
           break;
         }
 
-        pushSummary = formatDiffSummary(remoteDiff);
-        const commitMsg = `Bootmark sync (${pushSummary}) from ${settings.deviceName}`;
+        const commitMsg = `Bootmark sync (${remoteSummary}) from ${settings.deviceName}`;
 
         try {
           const writeRes = await provider.writeFile(
@@ -414,7 +459,7 @@ export class SyncEngine {
           currentRemoteEtag = null; // ETag invalidated by our write; next read refreshes
 
           // Update meta.json best-effort
-          await this.writeMetaBestEffort(provider, settings, state.metaSha, pushSummary, finalTree)
+          await this.writeMetaBestEffort(provider, settings, state.metaSha, remoteSummary, finalTree)
             .then((newMetaSha) => {
               if (newMetaSha) state.metaSha = newMetaSha;
             })
@@ -432,15 +477,20 @@ export class SyncEngine {
               currentRemoteSha = null;
               currentRemoteEtag = null;
             }
-            localRead = readCanonicalTree(await this.bookmarks.getTree(), {
-              idMap: latestIdMap,
-              deviceId: settings.deviceId,
-              now: this.now(),
-              baseTree: state.baseTree,
-              matchTree: currentRemote,
-              urlOptions: settings.urlNormalizeOptions,
-              idGenerator: this.idGenerator,
-            });
+            if (
+              effectiveFirstSyncStrategy !== 'push_local' &&
+              effectiveFirstSyncStrategy !== 'pull_remote'
+            ) {
+              localRead = readCanonicalTree(await this.bookmarks.getTree(), {
+                idMap: latestIdMap,
+                deviceId: settings.deviceId,
+                now: this.now(),
+                baseTree: state.baseTree,
+                matchTree: currentRemote,
+                urlOptions: settings.urlNormalizeOptions,
+                idGenerator: this.idGenerator,
+              });
+            }
             continue;
           }
           throw err;
@@ -461,6 +511,7 @@ export class SyncEngine {
         lastSummary: pushSummary,
         skippedNodes: latestSkipped,
         pendingConfirmation: null,
+        firstSyncStrategy: null,
       });
 
       if (settings.loadBookmarkIcons && loadedBookmarkUrls.size > 0) {
