@@ -5,6 +5,7 @@ import {
   formatFirstSyncChoiceCopy,
   formatRelativeTime,
   formatSyncStatusLabel,
+  getSyncStatusBadgeTone,
   sendBackgroundMessage,
 } from '../client.js';
 
@@ -37,18 +38,7 @@ function renderStatus(payload: StatusPayload): void {
 
   const badge = el<HTMLSpanElement>('status-badge');
   badge.textContent = formatSyncStatusLabel(state.lastStatus, state.dirty);
-  badge.className = 'badge';
-  if (state.lastStatus === 'error') {
-    badge.classList.add('error');
-  } else if (
-    state.lastStatus === 'awaiting_confirmation' ||
-    state.lastStatus === 'unconfigured' ||
-    state.dirty
-  ) {
-    badge.classList.add('warn');
-  } else {
-    badge.classList.add('ok');
-  }
+  badge.className = `badge ${getSyncStatusBadgeTone(state.lastStatus, state.dirty)}`;
 
   el<HTMLSpanElement>('repo-label').textContent = settings.repo || 'Not set';
   el<HTMLSpanElement>('last-sync-label').textContent = formatRelativeTime(state.lastSyncAt);

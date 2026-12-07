@@ -3,6 +3,7 @@ import {
   formatFirstSyncChoiceCopy,
   formatRelativeTime,
   formatSyncStatusLabel,
+  getSyncStatusBadgeTone,
 } from '../../src/ui/format.js';
 
 describe('ui/client helpers', () => {
@@ -13,6 +14,16 @@ describe('ui/client helpers', () => {
     expect(formatSyncStatusLabel('error', false)).toBe('Sync error');
     expect(formatSyncStatusLabel('idle', true)).toBe('Pending changes');
     expect(formatSyncStatusLabel('idle', false)).toBe('Synced');
+  });
+
+  it('maps sync status and dirty flag to badge tones', () => {
+    expect(getSyncStatusBadgeTone('error', false)).toBe('error');
+    expect(getSyncStatusBadgeTone('error', true)).toBe('error');
+    expect(getSyncStatusBadgeTone('unconfigured', false)).toBe('warn');
+    expect(getSyncStatusBadgeTone('awaiting_confirmation', false)).toBe('warn');
+    expect(getSyncStatusBadgeTone('idle', true)).toBe('warn');
+    expect(getSyncStatusBadgeTone('idle', false)).toBe('ok');
+    expect(getSyncStatusBadgeTone('syncing', false)).toBe('ok');
   });
 
   it('formats relative timestamps cleanly', () => {

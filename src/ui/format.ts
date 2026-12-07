@@ -36,6 +36,16 @@ export function formatSyncStatusLabel(status: SyncStatus, dirty: boolean): strin
   }
 }
 
+export function getSyncStatusBadgeTone(status: SyncStatus, dirty: boolean): 'ok' | 'warn' | 'error' {
+  if (status === 'error') {
+    return 'error';
+  }
+  if (status === 'awaiting_confirmation' || status === 'unconfigured' || dirty) {
+    return 'warn';
+  }
+  return 'ok';
+}
+
 export function formatRelativeTime(timestamp: number | null, now = Date.now()): string {
   if (!timestamp) return 'Never';
   const diffSec = Math.max(0, Math.floor((now - timestamp) / 1000));

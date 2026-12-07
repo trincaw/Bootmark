@@ -1,13 +1,16 @@
+import { browser } from 'wxt/browser';
 import type { StatusPayload } from '../../background/messages.js';
 import type {
   BootmarkSettings,
   FirstSyncStrategy,
   PendingSyncConfirmation,
+  SyncState,
 } from '../../storage/state.js';
 import {
   formatFirstSyncChoiceCopy,
   formatRelativeTime,
   formatSyncStatusLabel,
+  getSyncStatusBadgeTone,
   sendBackgroundMessage,
 } from '../client.js';
 
@@ -69,9 +72,7 @@ function applyInitialStrategySelection(strategy: FirstSyncStrategy | null): void
   }
 }
 
-function populateForm(payload: StatusPayload): void {
-  const { settings, state } = payload;
-
+function populateSettingsFields(settings: BootmarkSettings): void {
   el<HTMLInputElement>('repo-input').value = settings.repo;
   el<HTMLInputElement>('branch-input').value = settings.branch;
   el<HTMLInputElement>('token-input').value = settings.token;
@@ -94,11 +95,15 @@ function populateForm(payload: StatusPayload): void {
     setSetupTab(settings.repo && settings.token ? 'export' : 'import');
     setupTabInitialized = true;
   }
+}
 
-  el<HTMLSpanElement>('opt-status-label').textContent = formatSyncStatusLabel(
-    state.lastStatus,
-    state.dirty
-  );
+function renderSyncState(state: SyncState): void {
+  const statusLabel = formatSyncStatusLabel(state.lastStatus, state.dirty);
+  const badge = el<HTMLSpanElement>('opt-status-badge');
+  badge.textContent = statusLabel;
+  badge.className = `badge ${getSyncStatusBadgeTone(state.lastStatus, state.dirty)}`;
+
+  el<HTMLSpanElement>('opt-status-label').textContent = statusLabel;
   el<HTMLSpanElement>('opt-last-sync').textContent = formatRelativeTime(state.lastSyncAt);
   el<HTMLSpanElement>('opt-last-summary').textContent = state.lastSummary ?? '—';
 
@@ -151,7 +156,9 @@ function populateForm(payload: StatusPayload): void {
     confirmBox.classList.add('hidden');
   }
 
-  el<HTMLButtonElement>('opt-undo-btn').disabled = !state.backupSnapshot;
+  el<HTMLButtonElement>('opt-sync-btn').disabled = state.lastStatus === 'syncing';
+  el<HTMLButtonElement>('opt-undo-btn').disabled =
+    !state.backupSnapshot || state.lastStatus === 'syncing';
 
   const skippedList = el<HTMLUListElement>('opt-skipped-list');
   const skippedEmpty = el<HTMLParagraphElement>('opt-skipped-empty');
@@ -169,6 +176,11 @@ function populateForm(payload: StatusPayload): void {
     skippedEmpty.classList.remove('hidden');
     skippedList.classList.add('hidden');
   }
+}
+
+function populateForm(payload: StatusPayload): void {
+  populateSettingsFields(payload.settings);
+  renderSyncState(payload.state);
 }
 
 function collectSettings(): Partial<BootmarkSettings> {
@@ -201,7 +213,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   const initial = await sendBackgroundMessage({ type: 'GET_STATUS' });
   if (initial.ok && 'status' in initial) {
     populateForm(initial.status);
+  } else if (!initial.ok) {
+    showFeedback(initial.error, true);
   }
+
+  browser.storage?.onChanged?.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !changes.bootmark_state) {
+      return;
+    }
+    void sendBackgroundMessage({ type: 'GET_STATUS' }).then((res) => {
+      if (res.ok && 'status' in res) {
+        renderSyncState(res.status.state);
+      }
+    });
+  });
 
   document
     .querySelectorAll<HTMLInputElement>('input[name="opt-confirm-strategy"]')
@@ -249,27 +274,43 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   el<HTMLButtonElement>('opt-sync-btn').addEventListener('click', async () => {
-    const initialStrategy = canChooseInitialStrategy ? collectInitialStrategy() : undefined;
-    await sendBackgroundMessage({
-      type: 'SAVE_SETTINGS',
-      settings: collectSettings(),
-      ...(canChooseInitialStrategy ? { firstSyncStrategy: initialStrategy ?? null } : {}),
-    });
-    const res = await sendBackgroundMessage({
-      type: 'SYNC_NOW',
-      ...(initialStrategy ? { firstSyncStrategy: initialStrategy } : {}),
-    });
-    if (res.ok && 'status' in res) {
-      populateForm(res.status);
-      if (res.status.state.lastError) {
-        showFeedback(res.status.state.lastError, true);
-      } else if (res.status.state.pendingConfirmation?.reason === 'first_sync') {
-        showFeedback('Choose a first-sync approach above to complete your initial sync.');
-      } else {
-        showFeedback(
-          `Sync state: ${res.status.state.lastStatus} (${res.status.state.lastSummary ?? 'up to date'})`
-        );
+    const syncBtn = el<HTMLButtonElement>('opt-sync-btn');
+    syncBtn.disabled = true;
+    try {
+      const initialStrategy = canChooseInitialStrategy ? collectInitialStrategy() : undefined;
+      const saveRes = await sendBackgroundMessage({
+        type: 'SAVE_SETTINGS',
+        settings: collectSettings(),
+        ...(canChooseInitialStrategy ? { firstSyncStrategy: initialStrategy ?? null } : {}),
+      });
+      if (!saveRes.ok) {
+        showFeedback(saveRes.error, true);
+        return;
       }
+
+      const res = await sendBackgroundMessage({
+        type: 'SYNC_NOW',
+        ...(initialStrategy ? { firstSyncStrategy: initialStrategy } : {}),
+      });
+      if (res.ok && 'status' in res) {
+        populateForm(res.status);
+        if (res.status.state.lastError) {
+          showFeedback(res.status.state.lastError, true);
+        } else if (res.status.state.pendingConfirmation?.reason === 'first_sync') {
+          showFeedback('Choose a first-sync approach above to complete your initial sync.');
+        } else {
+          showFeedback(
+            `Sync state: ${res.status.state.lastStatus} (${res.status.state.lastSummary ?? 'up to date'})`
+          );
+        }
+      } else if (!res.ok) {
+        if (res.status) {
+          populateForm(res.status);
+        }
+        showFeedback(res.error, true);
+      }
+    } finally {
+      syncBtn.disabled = false;
     }
   });
 
@@ -292,6 +333,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       } else {
         showFeedback('Confirmed sync completed.');
       }
+    } else if (!res.ok) {
+      if (res.status) {
+        populateForm(res.status);
+      }
+      showFeedback(res.error, true);
     }
   });
 
@@ -300,6 +346,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (res.ok && 'status' in res) {
       populateForm(res.status);
       showFeedback('Pending sync cancelled.');
+    } else if (!res.ok) {
+      showFeedback(res.error, true);
     }
   });
 
@@ -308,6 +356,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (res.ok && 'status' in res) {
       populateForm(res.status);
       showFeedback('Restored local bookmarks from pre-sync backup.');
+    } else if (!res.ok) {
+      showFeedback(res.error, true);
     }
   });
 

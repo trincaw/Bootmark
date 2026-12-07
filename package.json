@@ -13,10 +13,10 @@
     "build:firefox": "wxt build -b firefox"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^3.0.0",
-    "fast-check": "^3.23.2",
-    "typescript": "^5.7.3",
-    "vitest": "^3.0.0",
-    "wxt": "^0.19.29"
+    "@vitest/coverage-v8": "^5.1.2",
+    "fast-check": "^4.11.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wxt": "^0.21.5"
   }
 }

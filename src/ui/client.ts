@@ -6,6 +6,7 @@ export {
   formatFirstSyncChoiceCopy,
   formatRelativeTime,
   formatSyncStatusLabel,
+  getSyncStatusBadgeTone,
 } from './format.js';
 
 export async function sendBackgroundMessage(request: BackgroundRequest): Promise<BackgroundResponse> {

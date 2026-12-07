@@ -3,19 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Bootmark Options</title>
+    <meta name="manifest.open_in_tab" content="true" />
+    <title>Bootmark Settings</title>
     <link rel="stylesheet" href="../../ui/shared.css" />
     <link rel="stylesheet" href="../../ui/options/style.css" />
   </head>
   <body>
-    <header>
-      <h1>Bootmark Settings</h1>
+    <header class="options-header">
+      <div class="options-header-top">
+        <h1>Bootmark Settings</h1>
+        <span id="opt-status-badge" class="badge">Loading…</span>
+      </div>
       <p class="muted">
         State-based 3-way bookmark sync backed by your private GitHub repository.
       </p>
     </header>
 
-    <div id="feedback-banner" class="banner hidden"></div>
+    <div id="feedback-banner" class="banner hidden" aria-live="polite"></div>
 
     <div id="opt-confirm-box" class="banner warn hidden" style="margin-top: 12px">
       <strong id="opt-confirm-title">Confirmation required</strong>
