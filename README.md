@@ -1,73 +1,73 @@
 # Bootmark
 
-Cross-browser (Chrome & Firefox, MV3) bookmark synchronization using a user-provided private GitHub repository as the storage backend.
+Cross-browser (Chrome & Firefox, MV3) bookmark synchronization using a private GitHub repository as the storage backend (`bookmarks.json` and `meta.json`).
 
-> **Status:** Milestones M0–M4 (pure core sync engine, Chrome/Firefox bookmark adapters, GitHub Contents provider, MV3 background scheduler, and Popup/Options UI with first-sync preview, mass-delete guard, and undo) are implemented and building for both Chrome and Firefox MV3. M5–M6 features (history tab, selective sync, E2E encryption, OAuth device flow) are upcoming.
+## Setup
 
-## Development & Testing
+### 1. Create a Private GitHub Repository & Token
+
+1. Create a **private** GitHub repository (e.g., `my-bookmarks`).
+2. Create a [Fine-grained Personal Access Token (PAT)](https://github.com/settings/personal-access-tokens?page=1) scoped strictly to that single repository with:
+   - **Contents:** Read and write
+   - **Metadata:** Read-only *(required automatically by GitHub)*
+
+### 2. Build the Extension
+
+Requires Node.js and npm.
 
 ```bash
-# Install dependencies
 npm install
 
-# Typecheck
+# Chrome (MV3 -> .output/chrome-mv3/)
+npm run build
+
+# Firefox (MV3, >= 128.0 -> .output/firefox-mv3/)
+npm run build:firefox
+```
+
+Optional checks:
+
+```bash
 npm run typecheck
-
-# Run unit & property-based tests
 npm test
-
-# Run tests with coverage report
 npm run test:coverage
 ```
 
-### Core Library Usage (`src/core`)
+### 3. Load & Connect in Your Browser
 
-```ts
-import {
-  createEmptyTree,
-  diffTrees,
-  mergeTrees,
-  parseTree,
-  serializeTree,
-} from './src/core/index.js';
+- **Chrome / Chromium:** Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `.output/chrome-mv3`.
+- **Firefox:** Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...**, and select `.output/firefox-mv3/manifest.json`.
 
-const base = createEmptyTree();
-const merged = mergeTrees(base, localTree, remoteTree);
-const diff = diffTrees(base, merged.tree);
-const json = serializeTree(merged.tree);
-const roundtripped = parseTree(json);
-```
+Open the extension **Options** page:
 
-## Extension Setup (once UI/background milestones are built)
+1. Enter your repository as `owner/repo` and paste your Fine-grained PAT.
+2. Click **Test Connection** to verify repository visibility and token permissions.
+3. Choose an initial sync strategy (preview counts first, pull remote, push local, or merge) and click **Save & Sync Now**.
 
-1. **Create a private GitHub repository** (e.g. `my-bookmarks`). Bootmark refuses to sync to public repositories by default.
-2. **Create a Fine-grained Personal Access Token (PAT)** scoped strictly to that single repository with **Contents: Read and write** permission.
-https://github.com/settings/personal-access-tokens?page=1
-- Contents read/write
-- Metadata read only
-3. **Build the extension** (available once extension entrypoints are added in M3/M4):
-   ```bash
-   # Chrome (MV3)
-   npm run build
+## Configurations
 
-   # Firefox (MV3)
-   npm run build:firefox
-   ```
-4. **Load & configure**:
-   - Load the generated bundle from `.output/` in Chrome (`chrome://extensions` → *Load unpacked*) or Firefox (`about:debugging` → *Load Temporary Add-on*).
-   - Open the extension options, enter your `owner/repo` and PAT (stored only in `storage.local`), review the first-sync dry-run preview, and sync.
+All settings and sync state are stored exclusively in `storage.local` (never synced via browser accounts).
 
-## Architecture (Planned)
+| Setting | Default | Description |
+| --- | --- | --- |
+| **Repository** | — | Target GitHub repository in `owner/repo` format. |
+| **Branch** | Repo default | Optional branch name; uses the repository's default branch when empty. |
+| **Fine-grained PAT** | — | GitHub token stored locally only; requires `Contents: Read and write`. |
+| **Initial Sync Approach** | Preview & ask | First-sync behavior: preview local/remote counts, pull remote, push local, or merge. |
+| **Device Name / ID** | Auto-inferred / UUID | Human-readable label and read-only UUID used as the last-write-wins tiebreaker. |
+| **Poll Interval** | `3` min (`1–5`) | Background MV3 alarm interval for `ETag` polling. Local edits also trigger a `5s` debounced sync. |
+| **Mass-Delete Guard** | `20%` (`5–100%`) | Pauses sync for confirmation when deletions exceed this share of synced bookmarks. |
+| **Load Bookmark Icons** | `true` | Opens muted background tabs for newly synced HTTP(S) bookmarks (max 100/batch, 2 concurrent, 10s timeout) so the browser caches favicons natively. |
+| **Allow Public Repo** | `false` | Allows syncing to a public repository. Disabled by default to prevent exposing bookmarks. |
+| **Strip `utm_*` Params** | `false` | Removes `utm_*` tracking query parameters from synced URLs. |
+| **Strip Trailing Slashes** | `false` | Removes trailing slashes from synced HTTP/HTTPS URLs. |
 
-- `src/core/` — Pure TypeScript model, root/URL normalization, deterministic JSON serialization, tree diffing, and 3-way merge (edit-wins-over-delete, LWW per field).
-- `src/adapters/` — Browser bookmark tree ↔ canonical tree mapping (`toolbar`, `other`, `menu`, `mobile`) and `browserId ↔ syncId` store.
-- `src/providers/` — GitHub Contents API client (`ETag` polling, `sha` compare-and-swap writes).
-- `src/background/` — MV3 scheduler, alarms, debounced listeners, and sync lock.
-- `src/ui/` — Popup status/manual sync and options page.
+## Limits
 
-## Known Limits
-
-- **Firefox Android** does not expose the `bookmarks` WebExtension API.
-- **Firefox tags, keywords, and descriptions** are not exposed by the standard WebExtension `bookmarks` API.
-- **Concurrent ordering** within the same folder is deterministic best-effort.
-- **Unsyncable items** (`place:`, `about:`, `chrome://`, separators on Chrome) are preserved in the repository and skipped on incompatible browsers.
+- **Firefox Android:** Not supported; Firefox Android does not expose the WebExtension `bookmarks` API.
+- **Firefox-only metadata:** Tags, keywords, and bookmark descriptions/notes are not exposed by the standard WebExtension `bookmarks` API and are not synced.
+- **Unsyncable items & separators:** Browser-internal or non-portable schemes (`place:`, `about:`, `chrome:`, `chrome-extension:`, `moz-extension:`, `edge:`, `opera:`, `vivaldi:`, `brave:`, `javascript:`, `data:`, `view-source:`, `resource:`, `jar:`) are skipped. Separators are preserved in the repository and skipped on browsers that do not support them (Chrome).
+- **Root folder mapping:** Canonical roots (`toolbar`, `other`, `menu`, `mobile`) are mapped per browser; unsupported roots on a target browser (such as `menu` on Chrome) fall back to `other`.
+- **Concurrent ordering:** Simultaneous reorders inside the same folder across devices are resolved deterministically on a best-effort basis.
+- **GitHub API bounds:** Sync uses the GitHub Contents API with `ETag` polling and `sha` compare-and-swap writes; very large bookmark files or frequent edits are subject to GitHub REST rate limits and Contents API file size limits.
+- **Native browser sync:** Can run alongside Chrome Sync or Firefox Sync, though disabling built-in bookmark sync is recommended if GitHub should be the sole source of truth.
