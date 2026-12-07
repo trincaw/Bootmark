@@ -20,6 +20,19 @@ function el<T extends HTMLElement>(id: string): T {
 let activePending: PendingSyncConfirmation | null = null;
 let lastPromptKey: string | null = null;
 let canChooseInitialStrategy = false;
+let setupTabInitialized = false;
+
+function setSetupTab(mode: 'import' | 'export'): void {
+  const isImport = mode === 'import';
+  const importTab = el<HTMLButtonElement>('setup-tab-import');
+  const exportTab = el<HTMLButtonElement>('setup-tab-export');
+  importTab.classList.toggle('active', isImport);
+  exportTab.classList.toggle('active', !isImport);
+  importTab.setAttribute('aria-selected', String(isImport));
+  exportTab.setAttribute('aria-selected', String(!isImport));
+  el<HTMLDivElement>('setup-import-panel').classList.toggle('hidden', !isImport);
+  el<HTMLDivElement>('setup-export-panel').classList.toggle('hidden', isImport);
+}
 
 function getSelectedConfirmStrategy(): FirstSyncStrategy | undefined {
   const checked = document.querySelector<HTMLInputElement>(
@@ -76,6 +89,11 @@ function populateForm(payload: StatusPayload): void {
   el<HTMLInputElement>('strip-slash-input').checked = Boolean(
     settings.urlNormalizeOptions.stripTrailingSlash
   );
+
+  if (!setupTabInitialized) {
+    setSetupTab(settings.repo && settings.token ? 'export' : 'import');
+    setupTabInitialized = true;
+  }
 
   el<HTMLSpanElement>('opt-status-label').textContent = formatSyncStatusLabel(
     state.lastStatus,
@@ -290,6 +308,87 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (res.ok && 'status' in res) {
       populateForm(res.status);
       showFeedback('Restored local bookmarks from pre-sync backup.');
+    }
+  });
+
+  el<HTMLButtonElement>('setup-tab-import').addEventListener('click', () => {
+    setSetupTab('import');
+  });
+
+  el<HTMLButtonElement>('setup-tab-export').addEventListener('click', () => {
+    setSetupTab('export');
+  });
+
+  el<HTMLButtonElement>('export-code-btn').addEventListener('click', async () => {
+    const btn = el<HTMLButtonElement>('export-code-btn');
+    btn.disabled = true;
+    btn.textContent = 'Generating…';
+    try {
+      const res = await sendBackgroundMessage({
+        type: 'EXPORT_SETUP_CODE',
+        settings: collectSettings(),
+      });
+      if (res.ok && 'setupCode' in res) {
+        el<HTMLTextAreaElement>('export-code-output').value = res.setupCode;
+        el<HTMLDivElement>('export-output-wrap').classList.remove('hidden');
+        showFeedback(
+          'Setup code generated. Treat it like a password and paste it into your next profile.'
+        );
+      } else if (!res.ok) {
+        showFeedback(res.error, true);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Generate Setup Code';
+    }
+  });
+
+  el<HTMLButtonElement>('copy-setup-code-btn').addEventListener('click', async () => {
+    const output = el<HTMLTextAreaElement>('export-code-output');
+    if (!output.value) return;
+    try {
+      await navigator.clipboard.writeText(output.value);
+    } catch {
+      output.select();
+      document.execCommand('copy');
+    }
+    showFeedback('Setup code copied to clipboard.');
+  });
+
+  el<HTMLButtonElement>('clear-setup-code-btn').addEventListener('click', () => {
+    el<HTMLTextAreaElement>('export-code-output').value = '';
+    el<HTMLDivElement>('export-output-wrap').classList.add('hidden');
+  });
+
+  el<HTMLButtonElement>('import-code-btn').addEventListener('click', async () => {
+    const codeInput = el<HTMLTextAreaElement>('import-code-input');
+    const code = codeInput.value;
+
+    if (!code.trim()) {
+      showFeedback('Paste a setup code first.', true);
+      return;
+    }
+
+    const btn = el<HTMLButtonElement>('import-code-btn');
+    btn.disabled = true;
+    btn.textContent = 'Applying…';
+    try {
+      const res = await sendBackgroundMessage({
+        type: 'IMPORT_SETUP_CODE',
+        code,
+      });
+      if (res.ok && 'status' in res) {
+        codeInput.value = '';
+        populateForm(res.status);
+        showFeedback(
+          'Setup code applied and settings saved! Choose your initial sync approach below or click "Save & Sync Now".'
+        );
+      } else if (!res.ok) {
+        showFeedback(res.error, true);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Apply Setup Code';
     }
   });
 });

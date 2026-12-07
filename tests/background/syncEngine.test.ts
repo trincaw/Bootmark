@@ -424,4 +424,107 @@ describe('background/syncEngine + scheduler', () => {
       expect(Object.keys(mergedRes.status.state.baseTree!.nodes)).toHaveLength(3);
     }
   });
+
+  it('exports and imports profile setup codes across profiles without overwriting device identity', async () => {
+    const repo = new InMemoryGitHubRepo();
+    const profile1 = makeDevice('chrome', repo, 'profile1');
+    const profile2 = makeDevice('firefox', repo, 'profile2');
+
+    const mkScheduler = (dev: ReturnType<typeof makeDevice>) =>
+      new SyncScheduler({
+        engine: dev.engine,
+        store: dev.store,
+        alarms: {
+          create: vi.fn(),
+          clear: vi.fn(() => true),
+          onAlarm: { addListener: vi.fn() },
+        },
+        bookmarkEvents: {
+          onCreated: { addListener: vi.fn() },
+          onRemoved: { addListener: vi.fn() },
+          onChanged: { addListener: vi.fn() },
+          onMoved: { addListener: vi.fn() },
+        },
+      });
+
+    const scheduler1 = mkScheduler(profile1);
+    const scheduler2 = mkScheduler(profile2);
+
+    await profile1.store.saveSettings({
+      repo: 'alice/bookmarks',
+      branch: 'sync-branch',
+      token: 'github_pat_shared_secret',
+      deviceName: 'Work Chrome',
+      urlNormalizeOptions: { stripUtmParams: true, stripTrailingSlash: true },
+    });
+    await profile1.bookmarks.create({ parentId: '1', title: 'MDN', url: 'https://developer.mozilla.org' });
+    await profile1.engine.sync({ firstSyncStrategy: 'push_local' });
+
+    await profile2.store.saveSettings({ deviceName: 'Home Firefox' });
+    const p2Before = await profile2.store.getSettings();
+
+    const exportRes = await scheduler1.handleMessage({
+      type: 'EXPORT_SETUP_CODE',
+    });
+    expect(exportRes.ok).toBe(true);
+    if (!exportRes.ok || !('setupCode' in exportRes)) {
+      throw new Error('Expected setupCode');
+    }
+
+    const badImport = await scheduler2.handleMessage({
+      type: 'IMPORT_SETUP_CODE',
+      code: `${exportRes.setupCode.slice(0, -4)}AAAA`,
+    });
+    expect(badImport.ok).toBe(false);
+
+    const importRes = await scheduler2.handleMessage({
+      type: 'IMPORT_SETUP_CODE',
+      code: exportRes.setupCode,
+    });
+    expect(importRes.ok).toBe(true);
+    if (!importRes.ok || !('status' in importRes)) {
+      throw new Error('Expected status');
+    }
+
+    expect(importRes.status.settings.repo).toBe('alice/bookmarks');
+    expect(importRes.status.settings.branch).toBe('sync-branch');
+    expect(importRes.status.settings.token).toBe('github_pat_shared_secret');
+    expect(importRes.status.settings.urlNormalizeOptions).toEqual({
+      stripUtmParams: true,
+      stripTrailingSlash: true,
+    });
+    // Per-profile identity is preserved
+    expect(importRes.status.settings.deviceId).toBe(p2Before.deviceId);
+    expect(importRes.status.settings.deviceName).toBe('Home Firefox');
+    expect(importRes.status.state.lastStatus).toBe('idle');
+
+    // Profile 2 can sync immediately after importing the setup code
+    const syncRes = await scheduler2.handleMessage({
+      type: 'SYNC_NOW',
+      firstSyncStrategy: 'pull_remote',
+    });
+    expect(syncRes.ok && 'status' in syncRes && syncRes.status.state.baseTree !== null).toBe(true);
+    if (syncRes.ok && 'status' in syncRes) {
+      expect(Object.keys(syncRes.status.state.baseTree!.nodes)).toHaveLength(1);
+    }
+
+    // Importing a setup code for a different repository resets stale sync state
+    const otherExport = await scheduler1.handleMessage({
+      type: 'EXPORT_SETUP_CODE',
+      settings: { repo: 'alice/other-bookmarks', token: 'pat-other', branch: '' },
+    });
+    expect(otherExport.ok && 'setupCode' in otherExport).toBe(true);
+    if (otherExport.ok && 'setupCode' in otherExport) {
+      const switchRes = await scheduler2.handleMessage({
+        type: 'IMPORT_SETUP_CODE',
+        code: otherExport.setupCode,
+      });
+      expect(switchRes.ok && 'status' in switchRes).toBe(true);
+      if (switchRes.ok && 'status' in switchRes) {
+        expect(switchRes.status.settings.repo).toBe('alice/other-bookmarks');
+        expect(switchRes.status.settings.branch).toBe('');
+        expect(switchRes.status.state.baseTree).toBeNull();
+      }
+    }
+  });
 });

@@ -44,6 +44,14 @@ Open the extension **Options** page:
 2. Click **Test Connection** to verify repository visibility and token permissions.
 3. Choose an initial sync strategy (preview counts first, pull remote, push local, or merge) and click **Save & Sync Now**.
 
+### 4. Add Another Profile (Setup Code)
+
+Instead of repeating the GitHub setup on additional browsers or profiles:
+
+1. In an already-configured profile, open **Options → Add Another Profile (Setup Code) → Generate Setup Code** and click **Generate Setup Code**.
+2. Copy the resulting `bootmark1.…` setup code. Because no passphrase is used, treat it like a password (keep it in a password manager or private note, and delete temporary copies after setup).
+3. In the new profile's **Options** page, paste the setup code under **Use Setup Code (New Profile)** and click **Apply Setup Code**. Each profile keeps its own unique Device ID and Device Name.
+
 ## Configurations
 
 All settings and sync state are stored exclusively in `storage.local` (never synced via browser accounts).

@@ -35,7 +35,8 @@ h2 {
 
 .field input[type='text'],
 .field input[type='password'],
-.field input[type='number'] {
+.field input[type='number'],
+.field textarea {
   width: 100%;
   padding: 8px 10px;
   border-radius: 6px;
@@ -43,6 +44,31 @@ h2 {
   background: var(--bg);
   color: var(--text);
   font: inherit;
+}
+
+.field textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  resize: vertical;
+  word-break: break-all;
+}
+
+.tab-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.tab-btn {
+  font-size: 13px;
+  padding: 6px 12px;
+}
+
+.tab-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
 }
 
 .checkbox-row {

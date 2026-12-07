@@ -11,6 +11,14 @@ export type BackgroundRequest =
       type: 'SAVE_SETTINGS';
       settings: Partial<BootmarkSettings>;
       firstSyncStrategy?: FirstSyncStrategy | null;
+    }
+  | {
+      type: 'EXPORT_SETUP_CODE';
+      settings?: Partial<BootmarkSettings>;
+    }
+  | {
+      type: 'IMPORT_SETUP_CODE';
+      code: string;
     };
 
 export interface StatusPayload {
@@ -29,4 +37,5 @@ export interface TestConnectionResult {
 export type BackgroundResponse =
   | { ok: true; status: StatusPayload }
   | { ok: true; connection: TestConnectionResult }
+  | { ok: true; setupCode: string }
   | { ok: false; error: string; status?: StatusPayload };

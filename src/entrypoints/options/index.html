@@ -49,6 +49,60 @@
       </div>
     </div>
 
+    <section id="setup-code-card" class="card">
+      <h2>Add Another Profile (Setup Code)</h2>
+      <div class="tab-row" role="tablist" aria-label="Profile setup code mode">
+        <button id="setup-tab-import" class="tab-btn" type="button" role="tab" aria-selected="true">
+          Use Setup Code (New Profile)
+        </button>
+        <button id="setup-tab-export" class="tab-btn" type="button" role="tab" aria-selected="false">
+          Generate Setup Code
+        </button>
+      </div>
+
+      <div id="setup-import-panel">
+        <p class="muted">
+          Already set up Bootmark on another browser or profile? Paste its setup code below — no need to repeat the GitHub steps.
+        </p>
+        <div class="field">
+          <label for="import-code-input">Setup Code</label>
+          <textarea
+            id="import-code-input"
+            rows="3"
+            placeholder="bootmark1...."
+            spellcheck="false"
+            autocomplete="off"
+          ></textarea>
+        </div>
+        <div class="button-row">
+          <button id="import-code-btn" class="primary" type="button">Apply Setup Code</button>
+        </div>
+      </div>
+
+      <div id="setup-export-panel" class="hidden">
+        <p class="muted">
+          Generate a setup code containing your repository, branch, token, and normalization options. Treat it like a password (safe in a password manager or private note; never share publicly).
+        </p>
+        <div class="button-row">
+          <button id="export-code-btn" class="primary" type="button">Generate Setup Code</button>
+        </div>
+
+        <div id="export-output-wrap" class="hidden" style="margin-top: 12px">
+          <div class="field">
+            <label for="export-code-output">Setup Code</label>
+            <textarea id="export-code-output" rows="3" readonly spellcheck="false"></textarea>
+            <p class="muted">
+              Paste this into Bootmark Settings on your next profile. Your per-profile Device ID and Device Name are not shared.
+            </p>
+          </div>
+          <div class="button-row">
+            <button id="copy-setup-code-btn" type="button">Copy Setup Code</button>
+            <button id="clear-setup-code-btn" type="button">Hide Code</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <form id="settings-form">
       <section class="card">
         <h2>GitHub Repository</h2>

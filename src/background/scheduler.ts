@@ -1,3 +1,8 @@
+import {
+  createSetupCode,
+  decodeSetupCode,
+  setupPayloadToSettingsPatch,
+} from '../storage/setupCode.js';
 import type { BootmarkSettings, StateStore } from '../storage/state.js';
 import type { BackgroundRequest, BackgroundResponse } from './messages.js';
 import type { SyncEngine } from './syncEngine.js';
@@ -152,6 +157,40 @@ export class SyncScheduler {
           if ('firstSyncStrategy' in msg && state.baseTree === null) {
             state = await this.store.updateState({
               firstSyncStrategy: msg.firstSyncStrategy ?? null,
+            });
+          }
+          return { ok: true, status: { settings, state } };
+        }
+        case 'EXPORT_SETUP_CODE': {
+          const saved = await this.store.getSettings();
+          const effective = {
+            ...saved,
+            ...msg.settings,
+            repo: (msg.settings?.repo ?? saved.repo).trim(),
+            branch: (msg.settings?.branch ?? saved.branch).trim(),
+            token: (msg.settings?.token ?? saved.token).trim(),
+            allowPublicRepo: msg.settings?.allowPublicRepo ?? saved.allowPublicRepo,
+            urlNormalizeOptions: {
+              ...saved.urlNormalizeOptions,
+              ...msg.settings?.urlNormalizeOptions,
+            },
+          };
+          const setupCode = await createSetupCode(effective);
+          return { ok: true, setupCode };
+        }
+        case 'IMPORT_SETUP_CODE': {
+          const decoded = await decodeSetupCode(msg.code);
+          const previous = await this.store.getSettings();
+          const settings = await this.store.saveSettings(setupPayloadToSettingsPatch(decoded));
+          await this.configurePeriodicAlarm(settings);
+          const repoChanged = Boolean(previous.repo && previous.repo !== settings.repo);
+          let state = repoChanged
+            ? await this.store.resetSyncState()
+            : await this.store.getState();
+          if (state.lastStatus === 'unconfigured' && settings.repo && settings.token) {
+            state = await this.store.updateState({
+              lastStatus: 'idle',
+              lastError: null,
             });
           }
           return { ok: true, status: { settings, state } };
